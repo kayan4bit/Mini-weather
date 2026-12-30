@@ -1,0 +1,537 @@
+namespace wx.bridge
+
+// The wasm surface: JavaScript passes UTF-8 JSON bytes plus an output buffer;
+// Blood computes everything and writes JSON back. Returns the byte count
+// written, or -1 when the output buffer is too small, or -2 on bad input.
+
+@derive(std.Json)
+struct OutHour {
+    t: str, temp: f64, feels: f64, code: u64, pp: u64, mm: f64, wind: f64, wd: f64, uv: f64, is_day: bool,
+    valid: bool, vis_km: f64, hum: f64, cloud: f64, pres: f64, gust: f64,
+}
+
+@derive(std.Json)
+struct OutDay {
+    d: str, code: u64, max: f64, min: f64, fx_max: f64, fx_min: f64,
+    sr: str, ss: str, dl: f64, uv: f64, mm: f64, pp: u64, wind: f64, gust: f64, valid: bool,
+    sr_min: i64, ss_min: i64, polar: u64,
+}
+
+@derive(std.Json)
+struct OutBundle {
+    tz: str, off: i64,
+    cur: OutHour,
+    hourly: Vec<OutHour>,
+    daily: Vec<OutDay>,
+}
+
+fn write_out(mut out: [u8], s: str) -> i32 {
+    if s.len() > out.len() { return -1 }
+    loop (i: u64 = 0) {
+        if i >= s.len() { break }
+        out[i] = s.byte(i)
+        continue(i + 1)
+    }
+    s.len().to_i32()
+}
+
+fn current_out(c: wx.providers.Current) -> OutHour {
+    OutHour {
+        t: c.time.clone(), temp: c.temp, feels: c.feels, code: c.code, pp: 0, mm: c.precip_mm,
+        wind: c.wind, wd: c.wind_dir, uv: 0.0, is_day: c.is_day, valid: true,
+        vis_km: 0.0, hum: c.humidity, cloud: c.cloud, pres: c.pressure, gust: c.gusts,
+    }
+}
+
+fn hour_out(h: wx.providers.Hour) -> OutHour {
+    OutHour {
+        t: h.time.clone(), temp: h.temp, feels: h.feels, code: h.code, pp: h.precip_prob, mm: h.precip_mm,
+        wind: h.wind, wd: h.wind_dir, uv: h.uv, is_day: h.is_day, valid: h.valid,
+        vis_km: h.visibility_km, hum: h.humidity, cloud: h.cloud, pres: h.pressure, gust: h.gusts,
+    }
+}
+
+fn hours_out(hs: Vec<wx.providers.Hour>) -> Vec<OutHour> {
+    let v: Vec<OutHour> = Vec.with_capacity(hs.len())
+    loop (i: u64 = 0) {
+        if i >= hs.len() { break }
+        v.push(hour_out(hs[i]))
+        continue(i + 1)
+    }
+    v
+}
+
+// Open-Meteo forecast JSON -> the canonical bundle, with astronomical sun
+// times attached to every day (so fallback providers get them too).
+@export("wx_normalize")
+pub fn wx_normalize(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let b = match (try wx.providers.normalize_open_meteo(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    let days: Vec<OutDay> = days_with_sun(b)
+    let o = OutBundle {
+        tz: b.timezone.clone(), off: b.utc_offset_seconds,
+        cur: current_out(b.current),
+        hourly: hours_out(b.hourly),
+        daily: days,
+    }
+    write_out(mut out, std.json.encode(o))
+}
+
+// Canonical forecast JSON -> outfit, activity score, rain timing and advisories.
+@export("wx_insights")
+pub fn wx_insights(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let b = match (try wx.providers.normalize_open_meteo(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    let today = b.daily[0]
+    let o = wx.insights.outfit(b.current.feels, b.current.wind, today.precip_prob, b.current.code, today.uv_max, b.current.is_day)
+    let adv = wx.insights.advisories(b, 0.0)
+    let rain = wx.insights.rain_timing(b, 0)
+    let walk = wx.insights.hour_score(b.current.feels, today.precip_prob, today.precip_mm, b.current.wind, b.current.code, today.uv_max, b.current.is_day, 0)
+    let adv_parts: Vec<str> = Vec.new()
+    loop (k: u64 = 0) {
+        if k >= adv.len() { break }
+        let a = adv[k]
+        adv_parts.push(" {\"kind\":${a.kind},\"severity\":${a.severity},\"value\":${a.value}} ")
+        continue(k + 1)
+    }
+    let parts: Vec<str> = Vec.new()
+    parts.push(" \"outfit\":{\"level\":${o.level},\"heavy_coat\":${o.heavy_coat},\"jacket\":${o.jacket},\"light_jacket\":${o.light_jacket},\"tshirt\":${o.tshirt},\"shorts\":${o.shorts},\"gloves\":${o.gloves},\"beanie\":${o.beanie},\"boots\":${o.boots},\"umbrella\":${o.umbrella},\"windbreaker\":${o.windbreaker},\"sunglasses\":${o.sunglasses},\"sunscreen\":${o.sunscreen},\"traction_aids\":${o.traction_aids}} ")
+    parts.push(" \"rain\":{\"start_min\":${rain.start_min},\"duration_min\":${rain.duration_min},\"mm\":${rain.mm}} ")
+    parts.push(" \"advisories\":[${std.text.join(adv_parts, ",")}] ")
+    parts.push(" \"walk_score\":${walk} ")
+    write_out(mut out, "{${std.text.join(parts, ",")}}")
+}
+
+// Garden: {"month":"YYYY-MM","today":n,"lat":..,"lon":..,"days":[day|null]}
+@derive(std.Json)
+struct GardenDay { t_min: f64, t_max: f64, sun: f64, mm: f64, code: u64, wind: f64, est: bool }
+
+@derive(std.Json)
+struct GardenInput { month: str, today: u64, lat: f64, lon: f64, days: Vec<Option<GardenDay>> }
+
+@export("wx_garden")
+pub fn wx_garden(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<GardenInput>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    let days: Vec<Option<wx.garden.DayWeather>> = Vec.with_capacity(q.days.len())
+    loop (i: u64 = 0) {
+        if i >= q.days.len() { break }
+        match q.days.get_cloned(i) {
+            .Some(.Some(d)) => days.push(.Some(wx.garden.DayWeather {
+                t_min: d.t_min, t_max: d.t_max, sunshine_sec: d.sun, precip_mm: d.mm,
+                code: d.code, wind_max_kmh: d.wind, estimated: d.est,
+            }))
+            _ => days.push(.None)
+        }
+        continue(i + 1)
+    }
+    let g = wx.garden.build(q.month, q.today, q.lat, q.lon, days)
+    let cells: Vec<str> = Vec.new()
+    loop (c: u64 = 0) {
+        if c >= g.cells.len() { break }
+        let cell = g.cells[c]
+        cells.push(" {\"p\":${cell.plant},\"sd\":${cell.sprout_day},\"g\":${cell.growth},\"h\":${cell.health},\"s\":${cell.stage}} ")
+        continue(c + 1)
+    }
+    write_out(mut out, "{\"month\":\"${g.month}\",\"day\":${g.day_of_month},\"pct\":${g.growth_pct},\"alive\":${g.alive},\"bloomed\":${g.bloomed},\"est\":${g.estimated_days},\"sun\":${g.sun_hours},\"rain\":${g.rain_mm},\"frost\":${g.frost_days},\"hot\":${g.hot_days},\"storm\":${g.storm_days},\"avgT\":${g.avg_t},\"cells\":[${std.text.join(cells, ",")}]}")
+}
+
+// Roast: deterministic fragment indices for the UI text tables.
+@export("wx_roast")
+pub fn wx_roast(seed: u64, has_condition: u64, mut out: [u8]) -> i32 {
+    let r = wx.roast.gen(seed, has_condition != 0)
+    write_out(mut out, "{\"o\":${r.opening},\"m\":${r.middle},\"c\":${r.closing},\"h\":${r.hook}}")
+}
+
+// Astro: subsolar point + moon phase.
+@export("wx_astro")
+pub fn wx_astro(unix_ms: f64, mut out: [u8]) -> i32 {
+    let s = wx.astro.subsolar(unix_ms)
+    let m = wx.astro.moon(unix_ms)
+    write_out(mut out, "{\"lat\":${s.lat},\"lon\":${s.lon},\"phase\":${m.phase},\"illum\":${m.illum},\"name\":${m.name_idx}}")
+}
+
+// ——— deterministic primitives (used by the renderer's cosmetic jitter) ———
+
+@export("wx_rand")
+pub fn wx_rand(seed: u64, salt: u64) -> f64 { wx.garden.rand(seed, salt) }
+
+@export("wx_hash")
+pub fn wx_hash(inp: [u8]) -> u64 { wx.garden.hash_str(std.text.from_utf8_slice(inp) ?? "") }
+
+// "YYYY-MM-DD" -> unix ms of that date's 12:00 UTC (civil-from-days).
+pub fn date_noon_ms(date: str) -> f64 {
+    if date.len() < 10 { return 0.0 }
+    let y = num_of(date, 0, 4)
+    let m = num_of(date, 5, 7)
+    let d = num_of(date, 8, 10)
+    let yy = y - (if m <= 2 { 1 } else { 0 })
+    let era = (if yy >= 0 { yy } else { yy - 399 }) / 400
+    let yoe = yy - era * 400
+    let mp = (m + 9) % 12
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    let days = era * 146097 + doe - 719468
+    (days * 86400 + 43200).to_f64() * 1000.0
+}
+
+fn num_of(s: str, from: u64, to: u64) -> i64 {
+    let v: i64 = 0
+    loop (i: u64 = from) {
+        if i >= to || i >= s.len() { break }
+        let c = s.byte(i)
+        if c >= 48 && c <= 57 { v = v * 10 + (c - 48).to_i64() }
+        continue(i + 1)
+    }
+    v
+}
+
+// ————————— provider normalisers (raw JSON in → canonical OutBundle out) —————————
+
+// shared: Bundle days with astronomical sun times attached
+fn days_with_sun(b: wx.providers.Bundle) -> Vec<OutDay> {
+    let days: Vec<OutDay> = Vec.with_capacity(b.daily.len())
+    let off_min = b.utc_offset_seconds / 60
+    loop (j: u64 = 0) {
+        if j >= b.daily.len() { break }
+        let d = b.daily[j]
+        let noon_ms = date_noon_ms(d.date)
+        let st = wx.astro.sun_times(b.lat, b.lon, noon_ms, off_min)
+        days.push(OutDay {
+            d: d.date.clone(), code: d.code, max: d.max_temp, min: d.min_temp,
+            fx_max: d.feels_max, fx_min: d.feels_min,
+            sr: time_only(d.sunrise), ss: time_only(d.sunset),
+            dl: d.daylight_sec, uv: d.uv_max, mm: d.precip_mm, pp: d.precip_prob,
+            wind: d.wind_max, gust: d.gusts_max, valid: d.valid,
+            sr_min: st.sunrise_min, ss_min: st.sunset_min, polar: st.polar.to_u64(),
+        })
+        continue(j + 1)
+    }
+    days
+}
+
+// OutBundle → the canonical bundle JSON the JavaScript mapper consumes
+fn bundle_to_json(b: wx.providers.Bundle) -> str {
+    let o = OutBundle {
+        tz: b.timezone.clone(), off: b.utc_offset_seconds,
+        cur: current_out(b.current),
+        hourly: hours_out(b.hourly),
+        daily: days_with_sun(b),
+    }
+    std.json.encode(o)
+}
+
+@derive(std.Json)
+struct MetInput { lat: f64, lon: f64, now_ms: f64, json: str }
+
+@export("wx_met")
+pub fn wx_met(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<MetInput>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    let r = match (try wx.metno.normalize_met(q.json, q.lat, q.lon, q.now_ms)) { .Ok(v) => v, .Err(_) => return -2 }
+    if r.bundle.hourly.len() == 0 { return -2 }
+    let b = r.bundle
+    b.timezone = "UTC"
+    write_out(mut out, "{\"bundle\":${bundle_to_json(b)},\"updated_at\":\"${r.updated_at}\",\"elevation\":${r.elevation}}")
+}
+
+@derive(std.Json)
+struct WttrInput { lat: f64, lon: f64, json: str }
+
+@export("wx_wttr")
+pub fn wx_wttr(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<WttrInput>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    let b = match (try wx.wttr.normalize_wttr(q.json, q.lat, q.lon)) { .Ok(v) => v, .Err(_) => return -2 }
+    if b.hourly.len() == 0 { return -2 }
+    write_out(mut out, bundle_to_json(b))
+}
+
+@derive(std.Json)
+struct NwsInput { lat: f64, lon: f64, off_sec: i64, now_ms: f64, grid: str, points: str }
+
+@export("wx_nws")
+pub fn wx_nws(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<NwsInput>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    let b = match (try wx.nws.normalize_grid(q.grid, q.lat, q.lon, q.off_sec, q.now_ms)) { .Ok(v) => v, .Err(_) => return -2 }
+    if b.hourly.len() == 0 { return -2 }
+    let meta = match (try wx.nws.points_meta(q.points)) { .Ok(v) => v, .Err(_) => wx.nws.NwsMeta { timezone: "UTC", grid: "", city: "" } }
+    let b2 = b
+    b2.timezone = meta.timezone.clone()
+    // day/night per hour from the astronomical sun times (solar-hour 6..18 approximation parity)
+    let off_min = q.off_sec / 60
+    loop (i: u64 = 0) {
+        if i >= b2.hourly.len() { break }
+        let h = b2.hourly[i]
+        let d = wx.chrono.date_of(h.time)
+        let st = wx.astro.sun_times(q.lat, q.lon, date_noon_ms(d), off_min)
+        let m = wx.chrono.minute_of(h.time)
+        if st.polar == 0 && m >= st.sunrise_min && m <= st.sunset_min { b2.hourly[i].is_day = true }
+        else { if st.polar == 1 { b2.hourly[i].is_day = true } else { if st.polar == 2 { b2.hourly[i].is_day = false } else { b2.hourly[i].is_day = false } } }
+        continue(i + 1)
+    }
+    write_out(mut out, bundle_to_json(b2))
+}
+
+@export("wx_nws_alerts")
+pub fn wx_nws_alerts(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let alerts = match (try wx.nws.normalize_alerts(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    write_out(mut out, std.json.encode(alerts))
+}
+
+// ————————— insight layer over an already-normalised bundle —————————
+
+@derive(std.Json)
+struct BundleQuery { bundle: OutBundle, aqi: f64, now_min: i64 }
+
+fn from_out_hour(h: OutHour) -> wx.providers.Hour {
+    wx.providers.Hour {
+        valid: h.valid, time: h.t.clone(), temp: h.temp, feels: h.feels, humidity: h.hum,
+        precip_prob: h.pp, precip_mm: h.mm, code: h.code, cloud: h.cloud,
+        visibility_km: h.vis_km, wind: h.wind, wind_dir: h.wd, gusts: h.gust,
+        uv: h.uv, is_day: h.is_day, pressure: h.pres,
+    }
+}
+
+fn from_out(o: OutBundle) -> wx.providers.Bundle {
+    let hs: Vec<wx.providers.Hour> = Vec.with_capacity(o.hourly.len())
+    loop (i: u64 = 0) {
+        if i >= o.hourly.len() { break }
+        hs.push(from_out_hour(o.hourly[i]))
+        continue(i + 1)
+    }
+    let ds: Vec<wx.providers.Day> = Vec.with_capacity(o.daily.len())
+    loop (j: u64 = 0) {
+        if j >= o.daily.len() { break }
+        let d = o.daily[j]
+        ds.push(wx.providers.Day {
+            valid: d.valid, date: d.d.clone(), code: d.code, max_temp: d.max, min_temp: d.min,
+            feels_max: d.fx_max, feels_min: d.fx_min, sunrise: d.sr.clone(), sunset: d.ss.clone(),
+            daylight_sec: d.dl, uv_max: d.uv, precip_mm: d.mm, precip_prob: d.pp,
+            wind_max: d.wind, gusts_max: d.gust,
+        })
+        continue(j + 1)
+    }
+    let c = o.cur
+    wx.providers.Bundle {
+        timezone: o.tz.clone(), utc_offset_seconds: o.off, lat: 0.0, lon: 0.0,
+        current: wx.providers.Current {
+            time: c.t.clone(), temp: c.temp, feels: c.feels, humidity: c.hum, is_day: c.is_day,
+            precip_mm: c.mm, code: c.code, cloud: c.cloud, pressure: c.pres,
+            wind: c.wind, wind_dir: c.wd, gusts: c.gust,
+        },
+        hourly: hs, daily: ds,
+    }
+}
+
+// advisory kind ids in the order of wx.insights.Advisory2.kind
+const ADV_IDS: str = "thunder,gust,wind,heat,cold,ice,rain,snow,fog,uv,aqi,shift,rainTomorrow"
+const ADV_WINDOWS: str = "now,12h,today,tomorrow"
+
+fn advisory_json(a: wx.insights.Advisory2) -> str {
+    let ids = ADV_IDS.split(",")
+    let wins = ADV_WINDOWS.split(",")
+    let id = ids[a.kind]
+    let sev = if a.severity == 0 { "severe" } else { if a.severity == 1 { "warn" } else { "info" } }
+    let win = wins[a.window]
+    let values = match a.kind {
+        1 => "{\"gust\":${a.v0.round().to_i64()}}"
+        2 => "{\"wind\":${a.v0.round().to_i64()}}"
+        3 => "{\"feels\":${a.v0.round().to_i64()},\"max\":${a.v1.round().to_i64()}}"
+        4 => "{\"feels\":${a.v0.round().to_i64()}}"
+        6 => "{\"mm\":${a.v0.round().to_i64()}}"
+        7 => "{}"
+        9 => "{\"uv\":${a.v0.round().to_i64()}}"
+        10 => "{\"aqi\":${a.v0.round().to_i64()}}"
+        11 => "{\"delta\":${a.v0.round().to_i64()},\"dir\":${if a.v1 > 0.0 { "\"up\"" } else { "\"down\"" }}}"
+        12 => "{\"prob\":${a.v0.round().to_i64()},\"mm\":${a.v1.round().to_i64()}}"
+        _ => "{}"
+    }
+    "{\"id\":\"${id}\",\"severity\":\"${sev}\",\"kind\":\"${id}\",\"values\":${values},\"window\":\"${win}\",\"official\":false}"
+}
+
+@export("wx_advisories")
+pub fn wx_advisories(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<BundleQuery>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    let b = from_out(q.bundle)
+    let adv = wx.insights.derive_advisories(b, q.aqi)
+    let parts: Vec<str> = Vec.new()
+    loop (i: u64 = 0) {
+        if i >= adv.len() { break }
+        parts.push(advisory_json(adv[i]))
+        continue(i + 1)
+    }
+    write_out(mut out, "[${std.text.join(parts, ",")}]")
+}
+
+fn hhmm_of_min(m: i64) -> str { "${wx.chrono.two(m / 60)}:${wx.chrono.two(m % 60)}" }
+
+fn window_json(w: wx.insights.Window) -> str {
+    let start = if w.start_min < 0 { "null" } else { "\"${hhmm_of_min(w.start_min)}\"" }
+    let end = if w.start_min < 0 { "null" } else { "\"${hhmm_of_min(w.end_min)}\"" }
+    "{\"start\":${start},\"end\":${end},\"avg\":${w.avg}}"
+}
+
+@export("wx_windows")
+pub fn wx_windows(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<BundleQuery>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    let b = from_out(q.bundle)
+    let w = wx.insights.activity_windows(b, q.now_min)
+    let tomorrow = if b.daily.len() > 1 {
+        let t = b.daily[1]
+        let sum: i64 = 0
+        let cnt: u64 = 0
+        loop (i: u64 = 0) {
+            if i >= b.hourly.len() { break }
+            let h = b.hourly[i]
+            if wx.chrono.date_of(h.time) == t.date && h.is_day {
+                let temp = if h.feels != 0.0 { h.feels } else { h.temp }
+                sum = sum + wx.insights.hour_score(temp, h.precip_prob, h.precip_mm, h.wind, h.code, h.uv, h.is_day, 0)
+                cnt = cnt + 1
+            }
+            continue(i + 1)
+        }
+        "{\"date\":\"${t.date}\",\"score\":${if cnt > 0 { sum / cnt.to_i64() } else { 0 }},\"maxTemp\":${t.max_temp},\"minTemp\":${t.min_temp},\"code\":${t.code},\"precipProb\":${t.precip_prob}}"
+    } else {
+        "null"
+    }
+    write_out(mut out, "{\"walk\":${window_json(w.walk)},\"run\":${window_json(w.run)},\"ride\":${window_json(w.ride)},\"tomorrow\":${tomorrow}}")
+}
+
+@export("wx_briefing")
+pub fn wx_briefing(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<BundleQuery>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    let b = from_out(q.bundle)
+    if b.daily.len() == 0 { return write_out(mut out, "[]") }
+    let today = b.daily[0]
+    let adv = wx.insights.derive_advisories(b, q.aqi)
+    let w = wx.insights.activity_windows(b, q.now_min)
+    let outfit = wx.insights.outfit(b.current.feels, b.current.wind, today.precip_prob, b.current.code, today.uv_max, b.current.is_day)
+    let parts: Vec<str> = Vec.new()
+    // severe advisories first (up to 2)
+    let n_sev: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= adv.len() || n_sev >= 2 { break }
+        if adv[i].severity == 0 {
+            let ids = ADV_IDS.split(",")
+            let id = ids[adv[i].kind]
+            parts.push("{\"key\":\"alert\",\"kind\":\"${id}\",\"values\":{}}")
+            n_sev = n_sev + 1
+        }
+        continue(i + 1)
+    }
+    parts.push("{\"key\":\"now\",\"temp\":${b.current.temp.round().to_i64()},\"feels\":${b.current.feels.round().to_i64()},\"code\":${b.current.code}}")
+    parts.push("{\"key\":\"range\",\"min\":${today.min_temp.round().to_i64()},\"max\":${today.max_temp.round().to_i64()}}")
+    // next rain event: first upcoming rainy hour → last consecutive rainy hour (ISO local times)
+    let rain_start: str = ""
+    let rain_end: str = ""
+    let rain_mm: f64 = 0.0
+    let scanned: u64 = 0
+    let from_idx = wx.insights.upcoming_from(b)
+    while scanned < 48 && from_idx + scanned < b.hourly.len() {
+        let h = b.hourly[from_idx + scanned]
+        let rainy = h.valid && ((h.precip_mm >= 0.2 && !wx.wmo.is_snowy(h.code)) || (wx.wmo.is_wet(h.code) && !wx.wmo.is_snowy(h.code)) || wx.wmo.is_thunder(h.code))
+        if rainy {
+            if rain_start.len() == 0 { rain_start = h.time.clone() }
+            rain_end = h.time.clone()
+            rain_mm = rain_mm + h.precip_mm
+        } else {
+            if rain_start.len() > 0 { break }
+        }
+        scanned = scanned + 1
+    }
+    if rain_start.len() > 0 {
+        parts.push("{\"key\":\"rain\",\"start\":\"${rain_start}\",\"end\":\"${rain_end}\",\"mm\":${wx.feels.round1(rain_mm)}}")
+    } else {
+        if today.precip_prob < 20 { parts.push("{\"key\":\"dry\",\"prob\":${today.precip_prob}}") }
+    }
+    if today.uv_max >= 6.0 { parts.push("{\"key\":\"uv\",\"uv\":${today.uv_max.round().to_i64()}}") }
+    if q.aqi > 100.0 { parts.push("{\"key\":\"aqi\",\"aqi\":${q.aqi.round().to_i64()}}") }
+    if w.walk.start_min >= 0 {
+        parts.push("{\"key\":\"window\",\"start\":\"${hhmm_of_min(w.walk.start_min)}\",\"end\":\"${hhmm_of_min(w.walk.end_min)}\",\"kind\":\"walk\"}")
+    }
+    // outfit: first two items of the canonical order
+    let item1 = if outfit.heavy_coat { "heavy-coat" } else { if outfit.jacket { "jacket" } else { if outfit.light_jacket { "light-jacket" } else { if outfit.tshirt { "t-shirt" } else { "" } } } }
+    let item2 = if outfit.gloves { "gloves" } else { if outfit.umbrella { "umbrella" } else { if outfit.shorts { "shorts" } else { "" } } }
+    parts.push("{\"key\":\"outfit\",\"level\":${outfit.level},\"items\":[\"${item1}\",\"${item2}\"]}")
+    write_out(mut out, "[${std.text.join(parts, ",")}]")
+}
+
+@export("wx_uv_band")
+pub fn wx_uv_band(uv: f64) -> u64 { wx.insights.uv_band(uv).band }
+
+@export("wx_aqi_band")
+pub fn wx_aqi_band(aqi: f64) -> u64 { wx.insights.aqi_band(aqi) }
+
+@export("wx_feels_expl")
+pub fn wx_feels_expl(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<BundleQuery>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    let b = from_out(q.bundle)
+    let e = wx.insights.feels_explanation(b.current)
+    let causes: Vec<str> = Vec.new()
+    if e.wind_cause { causes.push("{\"type\":\"wind\",\"delta\":${wx.feels.round1(e.wind_delta)}}") }
+    if e.hum_cause { causes.push("{\"type\":\"humidity\",\"delta\":${wx.feels.round1(e.hum_delta)}}") }
+    let diff = b.current.feels - b.current.temp
+    if causes.len() == 0 && (diff > 1.5 || diff < -1.5) {
+        if diff < 0.0 { causes.push("{\"type\":\"wind\",\"delta\":${wx.feels.round1(-diff)}}") }
+        else { causes.push("{\"type\":\"humidity\",\"delta\":${wx.feels.round1(diff)}}") }
+    }
+    write_out(mut out, "{\"temp\":${b.current.temp},\"feels\":${b.current.feels},\"diff\":${wx.feels.round1(diff)},\"causes\":[${std.text.join(causes, ",")}]}")
+}
+
+
+// Outfit advice from scalars (the home hero calls this directly).
+@export("wx_outfit")
+pub fn wx_outfit(feels: f64, wind: f64, precip_prob: f64, code: f64, uv: f64, is_day: f64) -> u64 {
+    let o = wx.insights.outfit(feels, wind, precip_prob.round().to_u64(), code.round().to_u64(), uv, is_day != 0.0)
+    // pack the level in the high bits, each bool as a bit: level(3) + 13 bools
+    (o.level << 13)
+    | (if o.heavy_coat { 1 } else { 0 })
+    | (if o.jacket { 2 } else { 0 })
+    | (if o.light_jacket { 4 } else { 0 })
+    | (if o.tshirt { 8 } else { 0 })
+    | (if o.shorts { 16 } else { 0 })
+    | (if o.gloves { 32 } else { 0 })
+    | (if o.beanie { 64 } else { 0 })
+    | (if o.boots { 128 } else { 0 })
+    | (if o.umbrella { 256 } else { 0 })
+    | (if o.windbreaker { 512 } else { 0 })
+    | (if o.sunglasses { 1024 } else { 0 })
+    | (if o.sunscreen { 2048 } else { 0 })
+    | (if o.traction_aids { 4096 } else { 0 })
+}
+
+
+// Days ranked for outdoor plans (top n, score = avg daylight hour score).
+@export("wx_best_days")
+pub fn wx_best_days(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<BundleQuery>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    let b = from_out(q.bundle)
+    let today = wx.chrono.date_of(b.current.time)
+    let ranked = wx.insights.best_days(b, today.clone(), 3)
+    let parts: Vec<str> = Vec.new()
+    loop (i: u64 = 0) {
+        if i >= ranked.len() { break }
+        let d = b.daily[ranked[i].day]
+        parts.push("{\"date\":\"${d.date}\",\"score\":${ranked[i].score},\"maxTemp\":${d.max_temp},\"minTemp\":${d.min_temp},\"code\":${d.code},\"precipProb\":${d.precip_prob},\"precip\":${d.precip_mm}}")
+        continue(i + 1)
+    }
+    write_out(mut out, "[${std.text.join(parts, ",")}]")
+}
+
+// One hour's outdoor comfort score (kind: 0 walk, 1 run, 2 ride).
+@export("wx_hour_score")
+pub fn wx_hour_score(temp: f64, precip_prob: f64, precip_mm: f64, wind: f64, code: f64, uv: f64, is_day: f64, kind: f64) -> i64 {
+    wx.insights.hour_score(temp, precip_prob.round().to_u64(), precip_mm, wind, code.round().to_u64(), uv, is_day != 0.0, kind.round().to_u64())
+}
+
+
+// "2026-12-31T08:31" or "08:31" → "08:31" (time part only; "" when empty)
+fn time_only(s: str) -> str { if s.len() >= 16 { s[11..16].clone() } else { s.clone() } }
