@@ -1,7 +1,7 @@
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const blocked = ['/.git', '/mobile', '/blood', '/tests', '/scripts', '/docs', '/node_modules', '/freebuff-worker.js', '/deploy.json', '/.freebuff'];
+    const blocked = ['/.git', '/mobile', '/blood', '/tests', '/scripts', '/docs', '/node_modules', '/freebuff-worker.js', '/deploy.json', '/.freebuff', '/dist'];
     if (blocked.some((p) => url.pathname === p || url.pathname.startsWith(p + '/'))) {
       // The website fetches the Blood engine from /blood/wx.wasm; everything else under blocked paths is private.
       if (url.pathname === '/blood/wx.wasm') {
