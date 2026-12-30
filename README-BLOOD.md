@@ -54,3 +54,13 @@ POST_NOTIFICATIONS.
 
 Note: the APK was built and signature-checked, but not run on a device
 or emulator here.
+
+## Live site
+- Production URL: https://bloodyweather-qrylp7.freebuff.site
+- The site worker (`freebuff-worker.js`) serves the Blood engine at `/blood/wx.wasm`
+  and blocks private paths (`/blood/*` except the engine, `/mobile`, `/tests`,
+  `/scripts`, `/docs`, `/.git`).
+- Response headers: `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Permissions-Policy` (geolocation only for self),
+  `Cross-Origin-Opener-Policy: same-origin`.
+- `dist/` is the upload folder for the worker (it is rebuilt from the repo files).
