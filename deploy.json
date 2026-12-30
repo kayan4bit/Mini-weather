@@ -2,7 +2,6 @@
  "entrypoint": "freebuff-worker.js",
  "compatibilityDate": "2025-01-01",
  "assetsDirectory": ".",
- "spa": false,
  "modules": [
   {
    "name": "freebuff-worker.js",
