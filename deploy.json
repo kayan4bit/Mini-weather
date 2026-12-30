@@ -2,26 +2,5 @@
  "entrypoint": "freebuff-worker.js",
  "compatibilityDate": "2025-01-01",
  "assetsDirectory": ".",
- "spa": false,
- "exclude": [
-  "mobile",
-  "blood",
-  "tests",
-  "scripts",
-  "node_modules",
-  ".git",
-  "docs",
-  "vendor",
-  "*.md",
-  "package*.json",
-  "deploy.json",
-  "freebuff-worker.js",
-  "freebuff-site.json",
-  "sites.manifest.json",
-  "sw.js",
-  "manifest.json",
-  "robots.txt",
-  "*.log",
-  ".freebuff"
- ]
+ "spa": false
 }
