@@ -1,85 +1,67 @@
-// Service Worker - Offline support & caching
-const CACHE_NAME = 'mini-weather-v5';
-const BASE_URL = self.location.origin;
+/**
+ * sw.js — BloodyWeather v7 service worker (PWA / offline).
+ *
+ * Strategy
+ *   · App shell (HTML, CSS, core JS, fonts, icons): pre-cached on install,
+ *     refreshed in the background (stale-while-revalidate).
+ *   · Lazy assets (views, three.js, Earth textures): cache-first at runtime —
+ *     they only load when a view is opened, then work offline.
+ *   · Navigations: network-first, falling back to the cached shell offline.
+ *   · Cross-origin requests (weather APIs, tiles): NEVER touched by this
+ *     worker — the app itself decides what to keep, so no copies of provider
+ *     responses sit in CacheStorage.
+ * All paths resolve against the registration scope, so the app works from any
+ * sub-path (GitHub Pages, Cloudflare, a custom domain, …).
+ */
+const CACHE = 'bloodyweather-v7-0-0';
+const SCOPE = new URL('./', self.registration.scope);
+const r = (p) => new URL(p, SCOPE).href;
 
-self.addEventListener('install', event => {
-    event.waitUntil(
-        caches.open(CACHE_NAME).then(cache => {
-            // Cache essential files
-            return Promise.all([
-                cache.add(`${BASE_URL}/`),
-                cache.add(`${BASE_URL}/index.html`).catch(() => {})
-            ]).catch(() => {});
-        })
-    );
-    self.skipWaiting();
+const SHELL = [
+    '', 'index.html', 'manifest.json', 'js/boot.js', 'js/app.js',
+    'css/tokens.css', 'css/base.css', 'css/views.css', 'css/globe.css', 'css/icons.css',
+    'js/core/settings.js', 'js/core/storage.js', 'js/core/store.js', 'js/core/dom.js', 'js/core/i18n.js', 'js/core/format.js',
+    'js/core/router.js', 'js/core/assistant.js', 'js/core/legal.js',
+    'js/icons.js', 'js/sky.js', 'js/favorites.js', 'js/ui/header.js', 'js/ui/notify.js', 'js/blood.js',
+    'blood/wx.wasm',
+    'js/data/openmeteo.js', 'js/data/metno.js', 'js/data/nws.js', 'js/data/radar.js', 'js/data/geocoding.js', 'js/data/providers.js', 'js/data/cache.js',
+    'assets/fonts/Inter-latin.woff2', 'assets/fonts/SpaceGrotesk-latin.woff2',
+    'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
+].map(r);
+
+self.addEventListener('install', (e) => {
+    e.waitUntil(caches.open(CACHE)
+        .then((c) => Promise.allSettled(SHELL.map((u) => c.add(u))))
+        .then(() => self.skipWaiting()));
 });
 
-self.addEventListener('activate', event => {
-    event.waitUntil(
-        caches.keys().then(cacheNames => {
-            return Promise.all(
-                cacheNames.map(cacheName => {
-                    if (cacheName !== CACHE_NAME && cacheName.startsWith('mini-weather')) {
-                        return caches.delete(cacheName);
-                    }
-                })
-            );
-        }).then(() => self.clients.claim())
-    );
+self.addEventListener('activate', (e) => {
+    e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
-self.addEventListener('fetch', event => {
-    const url = event.request.url;
-    
-    // Skip non-GET requests
-    if (event.request.method !== 'GET') return;
-    
-    // Skip Chrome extensions and other non-http(s) requests
-    if (!url.startsWith('http')) return;
+self.addEventListener('message', (e) => { if (e.data === 'SKIP_WAITING') self.skipWaiting(); });
 
-    // API requests - network first with fallback
-    if (url.includes('open-meteo.com') ||
-        url.includes('weatherapi.com') ||
-        url.includes('weather.gov') ||
-        url.includes('wttr.in') ||
-        url.includes('nominatim.openstreetmap.org')) {
-        event.respondWith(
-            fetch(event.request)
-                .then(response => {
-                    if (response.ok) {
-                        const responseClone = response.clone();
-                        caches.open(CACHE_NAME).then(cache => cache.put(event.request, responseClone));
-                    }
-                    return response;
-                })
-                .catch(() => new Response(JSON.stringify({error: 'Offline'}), {
-                    status: 503,
-                    headers: {'Content-Type': 'application/json'}
-                }))
-        );
+const isAsset = (url) => /\.(?:js|css|woff2?|png|jpg|jpeg|svg|webp|json|webmanifest)$/i.test(url.pathname);
+
+self.addEventListener('fetch', (e) => {
+    const req = e.request;
+    if (req.method !== 'GET') return;
+    const url = new URL(req.url);
+    if (url.origin !== SCOPE.origin || !url.href.startsWith(SCOPE.href)) return; // never touch provider / tile requests
+    // navigations → network first, cached shell offline
+    if (req.mode === 'navigate') {
+        e.respondWith((async () => {
+            try { const fresh = await fetch(req); const c = await caches.open(CACHE); c.put(r('index.html'), fresh.clone()); return fresh; }
+            catch { return (await (await caches.open(CACHE)).match(r('index.html'))) || (await caches.match(req)) || Response.error(); }
+        })());
         return;
     }
-
-    // Static assets - stale while revalidate
-    event.respondWith(
-        caches.match(event.request)
-            .then(cachedResponse => {
-                const fetchPromise = fetch(event.request).then(response => {
-                    if (response.ok) {
-                        caches.open(CACHE_NAME).then(cache => cache.put(event.request, response.clone()));
-                    }
-                    return response;
-                }).catch(() => null);
-                
-                return cachedResponse || fetchPromise;
-            })
-    );
+    if (!isAsset(url)) return;
+    // assets → cache first, refresh in background
+    e.respondWith((async () => {
+        const c = await caches.open(CACHE);
+        const cached = await c.match(req);
+        const network = fetch(req).then((res) => { if (res && res.ok) c.put(req, res.clone()); return res; }).catch(() => null);
+        return cached || (await network) || Response.error();
+    })());
 });
-
-self.addEventListener('message', event => {
-    if (event.data && event.data.type === 'SHOW_NOTIFICATION') {
-        self.registration.showNotification(event.data.title, event.data.options || {});
-    }
-});
-
