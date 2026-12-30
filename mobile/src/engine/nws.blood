@@ -1,0 +1,382 @@
+namespace wx.nws
+
+// US National Weather Service (api.weather.gov) — public domain.
+// 1) ALERTS: GeoJSON features → compact alert rows (semantic normalization;
+//    polygon drawing data stays with the browser layer, which pairs it by index).
+// 2) GRIDPOINTS: the /gridpoints NDFD dump → the canonical bundle. Each variable
+//    carries "validTime": "ISO/PTnH" intervals; the engine expands them onto an
+//    hourly timeline, maps skyCover to WMO codes and converts °F when needed.
+
+@derive(std.Json)
+pub struct Alert {
+    id: str,
+    event: str,
+    severity: str,
+    urgency: str,
+    certainty: str,
+    headline: str,
+    description: str,
+    instruction: str,
+    onset: str,
+    expires: str,
+    area: str,
+    sender: str,
+    category: str,
+}
+
+@derive(std.Json)
+struct NwsAlertProps {
+    id: Option<str>,
+    event: Option<str>,
+    severity: Option<str>,
+    urgency: Option<str>,
+    certainty: Option<str>,
+    headline: Option<str>,
+    description: Option<str>,
+    instruction: Option<str>,
+    onset: Option<str>,
+    effective: Option<str>,
+    expires: Option<str>,
+    ends: Option<str>,
+    areaDesc: Option<str>,
+    senderName: Option<str>,
+    category: Option<str>,
+}
+
+@derive(std.Json)
+struct NwsAlertFeature { properties: NwsAlertProps, id: Option<str> }
+
+@derive(std.Json)
+struct NwsAlertsPayload { features: Vec<NwsAlertFeature> }
+
+// severity normalisation (parity with the reference SEV map)
+pub fn normalize_severity(s: str) -> str {
+    let low = std.text.ascii_lower_str(s)
+    if low == "extreme" { return "extreme" }
+    if low == "severe" { return "severe" }
+    if low == "moderate" { return "moderate" }
+    if low == "minor" { return "minor" }
+    "unknown"
+}
+
+fn or_empty(o: Option<str>) -> str { match o { .Some(s) => s.clone(), .None => "" } }
+
+/// GeoJSON alerts payload → compact alert rows (all properties normalized;
+/// geometry is attached by the caller from the same feature index).
+pub fn normalize_alerts(json_text: str) -> Vec<Alert> fails { std.json.Bad } {
+    let p: NwsAlertsPayload = std.json.decode(json_text)?
+    let out: Vec<Alert> = Vec.with_capacity(p.features.len())
+    loop (i: u64 = 0) {
+        if i >= p.features.len() { break }
+        let f = p.features[i]
+        let pr = f.properties
+        let event = or_empty(pr.event)
+        let desc = or_empty(pr.description)
+        let desc_cut = if desc.len() > 800 { desc[0..desc.floor_char_boundary(800)].clone() } else { desc }
+        out.push(Alert {
+            id: if or_empty(pr.id).len() > 0 { or_empty(pr.id) } else { or_empty(f.id) },
+            event: if event.len() > 0 { event.clone() } else { "Weather alert" },
+            severity: normalize_severity(or_empty(pr.severity)),
+            urgency: or_empty(pr.urgency),
+            certainty: or_empty(pr.certainty),
+            headline: if or_empty(pr.headline).len() > 0 { or_empty(pr.headline) } else { if event.len() > 0 { event } else { "Weather alert" } },
+            description: desc_cut,
+            instruction: or_empty(pr.instruction),
+            onset: if or_empty(pr.onset).len() > 0 { or_empty(pr.onset) } else { or_empty(pr.effective) },
+            expires: if or_empty(pr.expires).len() > 0 { or_empty(pr.expires) } else { or_empty(pr.ends) },
+            area: or_empty(pr.areaDesc),
+            sender: or_empty(pr.senderName),
+            category: or_empty(pr.category),
+        })
+        continue(i + 1)
+    }
+    out
+}
+
+// ————————————————— gridpoints forecast —————————————————
+
+@derive(std.Json)
+struct NwsValue { validTime: str, value: Option<f64> }
+
+@derive(std.Json)
+struct NwsVar { uom: Option<str>, values: Vec<NwsValue> }
+
+@derive(std.Json)
+struct NwsGridProps {
+    temperature: Option<NwsVar>,
+    apparentTemperature: Option<NwsVar>,
+    windSpeed: Option<NwsVar>,
+    windDirection: Option<NwsVar>,
+    windGust: Option<NwsVar>,
+    skyCover: Option<NwsVar>,
+    probabilityOfPrecipitation: Option<NwsVar>,
+    relativeHumidity: Option<NwsVar>,
+    maxTemperature: Option<NwsVar>,
+    minTemperature: Option<NwsVar>,
+}
+
+@derive(std.Json)
+struct NwsGridPayload { properties: NwsGridProps }
+
+@derive(std.Json)
+struct NwsRelCity { properties: Option<NwsRelProps> }
+
+@derive(std.Json)
+struct NwsRelProps { city: Option<str> }
+
+@derive(std.Json)
+struct NwsPointsProps {
+    timeZone: Option<str>,
+    gridId: Option<str>,
+    gridX: Option<u64>,
+    gridY: Option<u64>,
+    relativeLocation: Option<NwsRelCity>,
+}
+
+@derive(std.Json)
+struct NwsPointsPayload { properties: NwsPointsProps }
+
+@derive(Copy)
+struct SlotVal { slot: u64, v: f64 }
+
+const MISSING: f64 = -999.0
+
+// Expand a variable's intervals into (absolute hour slot, value) pairs.
+// `f_cvt` converts Fahrenheit to Celsius when the uom demands it.
+fn expand(var: Option<NwsVar>) -> Vec<SlotVal> {
+    let out: Vec<SlotVal> = Vec.new()
+    match var {
+        .Some(v) => {
+            let is_f = match v.uom { .Some(u) => u.contains("degF"), .None => false }
+            loop (i: u64 = 0) {
+                if i >= v.values.len() { break }
+                let nv = v.values[i]
+                match nv.value {
+                    .Some(val) => {
+                        let start_ms = wx.chrono.parse_iso_ms(nv.validTime)
+                        let dur_s = interval_seconds(nv.validTime)
+                        let start_slot = ((start_ms / 3600000.0).floor().to_i64()).to_u64()
+                        let hours = ((dur_s + 3599) / 3600).to_u64()
+                        let value = if is_f { (val - 32.0) * 5.0 / 9.0 } else { val }
+                        loop (k: u64 = 0) {
+                            if k >= hours { break }
+                            out.push(SlotVal { slot: start_slot + k, v: value })
+                            continue(k + 1)
+                        }
+                    }
+                    .None => (),
+                }
+                continue(i + 1)
+            }
+        }
+        .None => (),
+    }
+    out
+}
+
+// "2026-12-30T08:00:00+00:00/PT4H" → seconds of the duration part
+fn interval_seconds(vt: str) -> i64 {
+    let sp = match (try vt.find("/")) { .Ok(v) => v, .Err(_) => return 3600 }
+    if sp + 1 >= vt.len() { return 3600 }
+    let dur = vt[sp + 1..vt.len()]
+    let parsed = wx.chrono.parse_duration(dur)
+    if parsed > 0 { parsed } else { 3600 }
+}
+
+// skyCover % → WMO code (parity with the reference thresholds)
+fn code_of_sky(sky: f64) -> u64 { if sky < 20.0 { 0 } else { if sky < 50.0 { 2 } else { 3 } } }
+
+pub struct NwsMeta { pub timezone: str, pub grid: str, pub city: str }
+
+/// Extract timezone/grid/city from the /points response.
+pub fn points_meta(points_json: str) -> NwsMeta fails { std.json.Bad } {
+    let p: NwsPointsPayload = std.json.decode(points_json)?
+    let city = match p.properties.relativeLocation {
+        .Some(r) => match r.properties { .Some(rp) => or_empty(rp.city), .None => "" },
+        .None => "",
+    }
+    let gx = p.properties.gridX ?? 0
+    let gy = p.properties.gridY ?? 0
+    let gid = or_empty(p.properties.gridId)
+    NwsMeta { timezone: or_empty(p.properties.timeZone), grid: "${gid}/${gx},${gy}", city: city }
+}
+
+/// /gridpoints payload → the canonical bundle. `off_sec` is the IANA zone's
+/// offset for "now" (resolved by the caller via the platform timezone API —
+/// the wasm has no tz database); hours are labelled with it.
+pub fn normalize_grid(grid_json: str, lat: f64, lon: f64, off_sec: i64, now_ms: f64) -> wx.providers.Bundle fails { std.json.Bad } {
+    let p: NwsGridPayload = std.json.decode(grid_json)?
+    let temps = expand(p.properties.temperature)
+    let feels = expand(p.properties.apparentTemperature)
+    let winds = expand(p.properties.windSpeed)
+    let dirs = expand(p.properties.windDirection)
+    let gusts = expand(p.properties.windGust)
+    let skies = expand(p.properties.skyCover)
+    let pops = expand(p.properties.probabilityOfPrecipitation)
+    let hums = expand(p.properties.relativeHumidity)
+    if temps.len() == 0 { return empty_bundle(lat, lon) }
+
+    // hour timeline: first temperature slot at/after now, 96 hours ahead
+    let now_slot = (now_ms / 3600000.0).ceil().to_u64()
+    let start = first_slot_at_or_after(temps, now_slot)
+    let count: u64 = 96
+
+    let ta = slots_table(temps, start, count)
+    let fa = slots_table(feels, start, count)
+    let wa = slots_table(winds, start, count)
+    let da = slots_table(dirs, start, count)
+    let ga = slots_table(gusts, start, count)
+    let sa = slots_table(skies, start, count)
+    let pa = slots_table(pops, start, count)
+    let ha = slots_table(hums, start, count)
+
+    let hourly: Vec<wx.providers.Hour> = Vec.with_capacity(count)
+    loop (i: u64 = 0) {
+        if i >= count { break }
+        if ta[i] == MISSING { continue(i + 1) }
+        let t_ms = (start + i).to_f64() * 3600000.0
+        hourly.push(wx.providers.Hour {
+            valid: true,
+            time: wx.chrono.local_iso(t_ms, off_sec),
+            temp: ta[i],
+            feels: if fa[i] == MISSING { ta[i] } else { fa[i] },
+            humidity: if ha[i] == MISSING { 0.0 } else { ha[i] },
+            precip_prob: if pa[i] == MISSING { 0 } else { pa[i].round().to_u64() },
+            precip_mm: 0.0,
+            code: if sa[i] == MISSING { 3 } else { code_of_sky(sa[i]) },
+            cloud: if sa[i] == MISSING { 0.0 } else { sa[i] },
+            visibility_km: 0.0,
+            wind: if wa[i] == MISSING { 0.0 } else { wa[i] },
+            wind_dir: if da[i] == MISSING { 0.0 } else { da[i] },
+            gusts: if ga[i] == MISSING { 0.0 } else { ga[i] },
+            uv: 0.0,
+            is_day: true,
+            pressure: 0.0,
+        })
+        continue(i + 1)
+    }
+    if hourly.len() == 0 { return empty_bundle(lat, lon) }
+
+    // ——— daily rows from the hourly series ———
+    let dates: Vec<str> = Vec.new()
+    let per_date: Vec<Vec<u64>> = Vec.new()
+    loop (i: u64 = 0) {
+        if i >= hourly.len() { break }
+        let d = wx.chrono.date_of(hourly[i].time).clone()
+        let found: u64 = 99999
+        loop (j: u64 = 0) {
+            if j >= dates.len() { break }
+            if dates[j] == d { found = j }
+            continue(j + 1)
+        }
+        if found == 99999 {
+            dates.push(move d)
+            let v: Vec<u64> = Vec.new()
+            per_date.push(move v)
+            found = dates.len() - 1
+        }
+        per_date[found].push(i)
+        continue(i + 1)
+    }
+    let daily: Vec<wx.providers.Day> = Vec.with_capacity(dates.len())
+    loop (j: u64 = 0) {
+        if j >= dates.len() || daily.len() >= 7 { break }
+        let g = per_date[j]
+        let tmax: f64 = -999.0
+        let tmin: f64 = 999.0
+        let wmax: f64 = 0.0
+        let gmax: f64 = 0.0
+        let pmax: u64 = 0
+        loop (a: u64 = 0) {
+            if a >= g.len() { break }
+            let h = hourly[g[a]]
+            if h.temp > tmax { tmax = h.temp }
+            if h.temp < tmin { tmin = h.temp }
+            if h.wind > wmax { wmax = h.wind }
+            if h.gusts > gmax { gmax = h.gusts }
+            if h.precip_prob > pmax { pmax = h.precip_prob }
+            continue(a + 1)
+        }
+        daily.push(wx.providers.Day {
+            valid: true,
+            date: dates[j].clone(),
+            code: if g.len() > 0 { hourly[g[g.len() / 2]].code } else { 3 },
+            max_temp: wx.feels.round1(tmax),
+            min_temp: wx.feels.round1(tmin),
+            feels_max: 0.0,
+            feels_min: 0.0,
+            sunrise: "",
+            sunset: "",
+            daylight_sec: 0.0,
+            uv_max: 0.0,
+            precip_mm: 0.0,
+            precip_prob: pmax,
+            wind_max: wx.feels.round1(wmax),
+            gusts_max: wx.feels.round1(gmax),
+        })
+        continue(j + 1)
+    }
+
+    let c = hourly[0]
+    wx.providers.Bundle {
+        timezone: "",
+        utc_offset_seconds: off_sec,
+        lat: lat,
+        lon: lon,
+        current: wx.providers.Current {
+            time: c.time.clone(),
+            temp: c.temp,
+            feels: c.feels,
+            humidity: c.humidity,
+            is_day: c.is_day,
+            precip_mm: 0.0,
+            code: c.code,
+            cloud: c.cloud,
+            pressure: 0.0,
+            wind: c.wind,
+            wind_dir: c.wind_dir,
+            gusts: c.gusts,
+        },
+        hourly: move hourly,
+        daily: move daily,
+    }
+}
+
+fn first_slot_at_or_after(vals: Vec<SlotVal>, at: u64) -> u64 {
+    let best: u64 = 0
+    let seen: bool = false
+    loop (i: u64 = 0) {
+        if i >= vals.len() { break }
+        if vals[i].slot >= at { if !seen || vals[i].slot < best { best = vals[i].slot } ; seen = true }
+        continue(i + 1)
+    }
+    if seen { best } else { at }
+}
+
+// hour-indexed lookup table of `count` slots from `start`
+fn slots_table(vals: Vec<SlotVal>, start: u64, count: u64) -> Vec<f64> {
+    let t = Vec.filled(count, MISSING)
+    loop (i: u64 = 0) {
+        if i >= vals.len() { break }
+        let s = vals[i].slot
+        if s >= start && s < start + count { t[s - start] = vals[i].v }
+        continue(i + 1)
+    }
+    t
+}
+
+fn empty_bundle(lat: f64, lon: f64) -> wx.providers.Bundle {
+    wx.providers.Bundle {
+        timezone: "", utc_offset_seconds: 0, lat: lat, lon: lon,
+        current: wx.providers.Current {
+            time: "", temp: 0.0, feels: 0.0, humidity: 0.0, is_day: true, precip_mm: 0.0,
+            code: 0, cloud: 0.0, pressure: 0.0, wind: 0.0, wind_dir: 0.0, gusts: 0.0,
+        },
+        hourly: Vec.new(), daily: Vec.new(),
+    }
+}
+
+/// Is it worth asking NWS for this point? (US bounding box incl. AK, HI, PR, GU)
+pub fn in_nws_area(lat: f64, lon: f64) -> bool {
+    lat >= 5.0 && lat <= 75.0 && lon >= -180.0 && lon <= -64.0
+}

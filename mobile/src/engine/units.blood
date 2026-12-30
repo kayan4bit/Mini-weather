@@ -1,0 +1,18 @@
+namespace wx.units
+
+// Unit conversions — the canonical bundle is °C, km/h, mm, hPa.
+
+pub fn c_to_f(c: f64) -> f64 { c * 1.8 + 32.0 }
+pub fn kmh_to_ms(v: f64) -> f64 { v / 3.6 }
+pub fn kmh_to_mph(v: f64) -> f64 { v / 1.609344 }
+pub fn kmh_to_kn(v: f64) -> f64 { v / 1.852 }
+pub fn mm_to_in(mm: f64) -> f64 { mm / 25.4 }
+pub fn hpa_to_inhg(h: f64) -> f64 { h * 0.0295299830714 }
+pub fn hpa_to_mmhg(h: f64) -> f64 { h * 0.750061561303 }
+
+pub fn temp_str(c: f64, fahrenheit: bool) -> str {
+    if fahrenheit {
+        return "${c_to_f(c).round().to_i64()}"
+    }
+    "${c.round().to_i64()}"
+}

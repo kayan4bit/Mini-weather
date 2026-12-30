@@ -1,0 +1,256 @@
+namespace wx.garden
+
+// The Weather Garden — grows from the real weather of the current month at
+// the chosen location. Deterministic for (month, lat, lon): the same month in
+// the same place grows the same garden for everyone.
+
+pub const COLS: u64 = 12
+pub const ROWS: u64 = 5
+
+@derive(Copy)
+pub struct Plant {
+    pub idx: u64,
+    pub rare: bool,
+    pub rate: f64,      // daily growth rate in ideal conditions
+    pub hardy: bool,
+    pub leaf: u32,      // 0xRRGGBB
+    pub flower: u32,
+}
+
+@derive(Copy)
+pub struct DayWeather {
+    pub t_min: f64,          // °C (nulls come in as the estimate defaults)
+    pub t_max: f64,
+    pub sunshine_sec: f64,
+    pub precip_mm: f64,
+    pub code: u64,           // WMO code
+    pub wind_max_kmh: f64,
+    pub estimated: bool,     // no real data for this day
+}
+
+@derive(Copy)
+pub struct Cell {
+    pub plant: u64,         // index into plants()
+    pub sprout_day: u64,
+    pub growth: f64,
+    pub health: i64,
+    pub stage: u64,
+}
+
+@derive(Copy)
+pub struct GardenEvent { pub day: u64, pub robot: u64, pub kind: u64, pub real: bool }
+
+pub struct Garden {
+    pub month: str,
+    pub cells: Vec<Cell>,
+    pub growth_pct: u64,
+    pub alive: u64,
+    pub bloomed: u64,
+    pub estimated_days: u64,
+    pub day_of_month: u64,
+    pub sun_hours: f64,
+    pub rain_mm: f64,
+    pub frost_days: u64,
+    pub hot_days: u64,
+    pub storm_days: u64,
+    pub avg_t: f64,
+}
+
+// The 16 species: 8 common, 8 rare.
+pub fn plants() -> Vec<Plant> {
+    let p: Vec<Plant> = Vec.new()
+    p.push(Plant { idx: 0, rare: false, rate: 1.0, hardy: true, leaf: 0x4ade80, flower: 0x86efac })   // Sprout
+    p.push(Plant { idx: 1, rare: false, rate: 1.0, hardy: true, leaf: 0x34d399, flower: 0x6ee7b7 })  // Fern
+    p.push(Plant { idx: 2, rare: false, rate: 1.0, hardy: true, leaf: 0x22c55e, flower: 0xfb7185 })  // Tulip
+    p.push(Plant { idx: 3, rare: false, rate: 1.0, hardy: true, leaf: 0x16a34a, flower: 0xbef264 })  // Clover
+    p.push(Plant { idx: 4, rare: false, rate: 1.0, hardy: true, leaf: 0xa3e635, flower: 0xfde68a })  // Wheat
+    p.push(Plant { idx: 5, rare: false, rate: 1.0, hardy: false, leaf: 0x65a30d, flower: 0xfbbf24 }) // Sunflower
+    p.push(Plant { idx: 6, rare: false, rate: 1.0, hardy: true, leaf: 0x15803d, flower: 0xef4444 })  // Poppy
+    p.push(Plant { idx: 7, rare: false, rate: 1.0, hardy: true, leaf: 0x166534, flower: 0xa7f3d0 })  // Kale
+    p.push(Plant { idx: 8, rare: true, rate: 1.0, hardy: true, leaf: 0x10b981, flower: 0x8b5cf6 })   // Hyacinth
+    p.push(Plant { idx: 9, rare: true, rate: 1.0, hardy: false, leaf: 0xd8b4fe, flower: 0xc084fc })   // Glowcap
+    p.push(Plant { idx: 10, rare: true, rate: 1.0, hardy: true, leaf: 0x4d7c0f, flower: 0xf472b6 })   // Cactus
+    p.push(Plant { idx: 11, rare: true, rate: 1.0, hardy: true, leaf: 0x86efac, flower: 0xf9a8d4 })   // Cherry blossom
+    p.push(Plant { idx: 12, rare: true, rate: 1.0, hardy: false, leaf: 0x059669, flower: 0xfb7185 }) // Hibiscus
+    p.push(Plant { idx: 13, rare: true, rate: 1.0, hardy: true, leaf: 0x0d9488, flower: 0xe879f9 })   // Orchid
+    p.push(Plant { idx: 14, rare: true, rate: 1.0, hardy: true, leaf: 0x0f766e, flower: 0xf0abfc })   // Lotus
+    p.push(Plant { idx: 15, rare: true, rate: 1.0, hardy: true, leaf: 0x2dd4bf, flower: 0x67e8f9 })  // Starflower
+    p
+}
+
+// FNV-1a over a string — the same hash the JavaScript engine used, so the
+// month layouts are identical between builds.
+pub fn hash_str(s: str) -> u64 {
+    let h: u32 = 2166136261
+    let n = s.len()
+    loop (i = 0) {
+        if i >= n { break }
+        h = (h ^ s.byte(i).to_u32()).wrapping_mul(16777619)
+        continue(i + 1)
+    }
+    h.to_u64()
+}
+
+// Seeded xorshift — deterministic per (seed, salt).
+pub fn rand(seed: u64, salt: u64) -> f64 {
+    let x: u32 = (seed % 4294967296).to_u32() ^ ((salt + 1).wrapping_mul(2654435761) % 4294967296).to_u32()
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    x.to_f64() / 4294967296.0
+}
+
+pub fn stage_of(g: f64) -> u64 {
+    if g < 0.04 { 0 } else { if g < 0.25 { 1 } else { if g < 0.5 { 2 } else { if g < 0.85 { 3 } else { if g < 1.15 { 4 } else { 5 } } } } }
+}
+
+// One day of real weather → growth for one cell.
+fn day_growth(w: DayWeather, mut state: DayState, plant: Plant) -> DayResult {
+    let t_min = w.t_min
+    let t_max = w.t_max
+    let t_mean = (t_min + t_max) / 2.0
+    let warmth = std.f64.min(std.num.clamp((t_mean - 2.0) / 8.0, 0.0, 1.0), std.f64.max((38.0 - t_mean) / 10.0, 0.0))
+    let light = if w.sunshine_sec < 0.0 { 0.8 } else { std.num.clamp(w.sunshine_sec / 6.0 / 3600.0, 0.3, 1.2) }
+    let damage: f64 = 1.0
+    let events: u64 = 0
+    if t_min <= -1.0 {
+        damage = if plant.hardy { 0.85 } else { 0.35 }
+        state.health = std.num.max(state.health - if plant.hardy { 8 } else { 25 }, 0)
+        events = 1    // frost (robot R-02)
+    } else {
+        if t_max >= 34.0 {
+            damage = 0.5
+            state.health = std.num.max(state.health - 5, 0)
+            events = 2 // heat (robot R-03)
+        } else {
+            if w.code >= 95 || w.wind_max_kmh >= 50.0 {
+                damage = if plant.idx % 7 == 0 { 0.0 } else { 0.6 }
+                state.health = std.num.max(state.health - 6, 0)
+                events = 3 // storm (robot R-03)
+            }
+        }
+    }
+    let gain = plant.rate * 0.07 * warmth * light * damage * (0.5 + 0.5 * state.health.to_f64() / 100.0)
+    DayResult { gain: gain, event_kind: events, dry_streak: state.dry_streak }
+}
+
+pub struct DayState { pub health: i64, pub dry_streak: u64 }
+pub struct DayResult { pub gain: f64, pub event_kind: u64, pub dry_streak: u64 }
+
+// Build the month's garden. `weather` is day-indexed (1-based month days).
+// `today` is the day of the month to grow up to (inclusive).
+// Days in a month ("YYYY-MM"), leap years honoured.
+pub fn days_in_month(month: str) -> u64 {
+    let y = (month.byte(0) - 48).to_u64() * 1000 + (month.byte(1) - 48).to_u64() * 100 + (month.byte(2) - 48).to_u64() * 10 + (month.byte(3) - 48).to_u64()
+    let m = (month.byte(5) - 48).to_u64() * 10 + (month.byte(6) - 48).to_u64()
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+    match m {
+        1 => 31, 2 => if leap { 29 } else { 28 }, 3 => 31, 4 => 30, 5 => 31, 6 => 30,
+        7 => 31, 8 => 31, 9 => 30, 10 => 31, 11 => 30, 12 => 31,
+        _ => 30,
+    }
+}
+
+pub fn build(month: str, day_requested: u64, lat: f64, lon: f64, weather: Vec<Option<DayWeather>>) -> Garden {
+    let today = std.num.min(day_requested, days_in_month(month))
+    // seed = month + rounded coordinates, so the same month in the same place
+    // grows the same garden for everyone (and different places differ)
+    let latq = (lat * 10.0).round().to_i64()
+    let lonq = (lon * 10.0).round().to_i64()
+    let seed = hash_str("${month}|${latq}|${lonq}")
+    let all = plants()
+    let cells: Vec<Cell> = Vec.new()
+    let sun_hours: f64 = 0.0
+    let rain_mm: f64 = 0.0
+    let frost_days: u64 = 0
+    let hot_days: u64 = 0
+    let storm_days: u64 = 0
+    let t_sum: f64 = 0.0
+    let t_n: f64 = 0.0
+    let estimated_days: u64 = 0
+    // month climate for the day defaults
+    let growth_sum: f64 = 0.0
+    let alive: u64 = 0
+    let bloomed: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= COLS * ROWS { break }
+        let r1 = rand(seed, i + 1)
+        let r2 = rand(seed, i + 101)
+        let r3 = rand(seed, i + 1000)
+        let r4 = rand(seed, i + 5000)
+        let rare = r3 > 0.86
+        // pick from the right pool
+        let plant_idx: u64 = 0
+        let seen: u64 = 0
+        loop (k: u64 = 0) {
+            if k >= 16 { break }
+            if all[k].rare == rare {
+                if (seen + 1).to_f64() > r1 * 8.0 { plant_idx = k; break }
+                seen = seen + 1
+            }
+            continue(k + 1)
+        }
+        let plant = all[plant_idx]
+        plant.rate = 0.07 + r4 * 0.05
+        plant.hardy = r4 > 0.35
+        let sprout_day = 1 + (r2 * 6.0).to_u64()
+        let state = DayState { health: 100, dry_streak: 0 }
+        let growth: f64 = 0.0
+        let d: u64 = sprout_day
+        loop (d = sprout_day) {
+            if d > today { break }
+            let w: Option<DayWeather> = if d <= weather.len() { weather[d - 1] } else { .None }
+            let day = match w {
+                .Some(v) => v
+                .None => DayWeather { t_min: 10.0, t_max: 18.0, sunshine_sec: -1.0, precip_mm: 0.0, code: 0, wind_max_kmh: 10.0, estimated: true }
+            }
+            let res = day_growth(day, mut state, plant)
+            growth = growth + res.gain
+            continue(d + 1)
+        }
+        if growth < 0.0 { growth = 0.0 }
+        let stage = stage_of(growth)
+        if stage >= 1 { alive = alive + 1 }
+        if stage >= 4 { bloomed = bloomed + 1 }
+        growth_sum = growth_sum + growth.min(1.15)
+        cells.push(Cell { plant: plant_idx, sprout_day: sprout_day, growth: growth, health: state.health, stage: stage })
+        continue(i + 1)
+    }
+    // month summary: every day 1..today without real data counts as estimated
+    loop (d2: u64 = 0) {
+        if d2 >= today { break }
+        let w: Option<DayWeather> = if d2 < weather.len() { weather[d2] } else { .None }
+        match w {
+            .Some(v) => {
+                if !v.estimated {
+                    if v.sunshine_sec >= 0.0 { sun_hours = sun_hours + v.sunshine_sec / 3600.0 }
+                    rain_mm = rain_mm + v.precip_mm
+                    if v.t_min <= -1.0 { frost_days = frost_days + 1 }
+                    if v.t_max >= 34.0 { hot_days = hot_days + 1 }
+                    if v.code >= 95 || v.wind_max_kmh >= 50.0 { storm_days = storm_days + 1 }
+                    t_sum = t_sum + (v.t_min + v.t_max) / 2.0
+                    t_n = t_n + 1.0
+                }
+            }
+            .None => estimated_days = estimated_days + 1
+        }
+        continue(d2 + 1)
+    }
+    let mean_g = growth_sum / (COLS * ROWS).to_f64()
+    let avg_t = if t_n > 0.0 { t_sum / t_n } else { -999.0 }
+    Garden {
+        month: month.clone(),
+        cells: cells,
+        growth_pct: (mean_g / 1.15 * 100.0).round().to_u64(),
+        alive: alive,
+        bloomed: bloomed,
+        estimated_days: estimated_days,
+        day_of_month: today,
+        sun_hours: sun_hours,
+        rain_mm: rain_mm,
+        frost_days: frost_days,
+        hot_days: hot_days,
+        storm_days: storm_days,
+        avg_t: avg_t,
+    }
+}

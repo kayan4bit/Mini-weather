@@ -13,8 +13,6 @@
  * byte crosses the boundary exactly once.
  */
 
-import { weatherDescription } from './icons.js';
-
 let _ex = null;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -34,11 +32,21 @@ export async function engine() {
         if (!res.ok) throw new Error(`blood engine HTTP ${res.status}`);
         bytes = await res.arrayBuffer();
     }
+    await verifyEngine(bytes);
     const { instance } = await WebAssembly.instantiate(bytes, {});
     const ex = instance.exports;
     if (ex.__wasm_call_ctors) ex.__wasm_call_ctors();
     _ex = ex;
     return ex;
+}
+
+/** Pinned SHA-256 of blood/wx.wasm: the engine is verified before it runs. */
+export const ENGINE_SHA256 = 'fed9db89f9c3995647e74d03ea5b8df65f3dba62d12c1c9d38bb70a8d02507d8';
+async function verifyEngine(bytes) {
+    if (typeof crypto === 'undefined' || !crypto.subtle) return;
+    const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const hex = Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
+    if (hex !== ENGINE_SHA256) throw new Error('blood engine integrity check failed');
 }
 
 /** Call a (text, buffer) export; returns the decoded string. */
@@ -53,7 +61,6 @@ function callText(ex, fn, text) {
     if (n < 0) { ex.blood_free(outP, cap); throw new Error(`blood ${fn} failed (${n})`); }
     const s = dec.decode(new Uint8Array(ex.memory.buffer, outP, n));
     ex.blood_free(outP, cap);
-    if (!s) throw new Error(`blood ${fn} failed (${n})`);
     return s;
 }
 
@@ -66,6 +73,7 @@ function callNums(ex, fn, args, bigints = 0) {
     const outP = ex.blood_alloc(cap, 16) >>> 0;
     const passed = args.map((v, i) => (i < bigints ? BigInt(v) : v));
     const n = ex[fn](...passed, outP, cap);
+    if (n < 0) { ex.blood_free(outP, cap); throw new Error(`blood ${fn} failed (${n})`); }
     const s = dec.decode(new Uint8Array(ex.memory.buffer, outP, n));
     ex.blood_free(outP, cap);
     return JSON.parse(s);
@@ -95,7 +103,7 @@ function mapBundle(o, meta = {}, nulls = {}) {
             sunshineSec: null, uvMax: nulls.uv ? null : d.uv, precip: d.mm, rain: null, snow: null, precipHours: null,
             precipProb: nulls.precipProb ? null : d.pp, windMax: d.wind, gustMax: nulls.gusts ? null : d.gust, windDir: null,
             polar: d.polar ? (d.polar === 1 ? 'day' : 'night') : undefined,
-            description: weatherDescription(d.code), valid: !!d.valid,
+            description: weatherDesc(d.code), valid: !!d.valid,
         };
     });
     return {
@@ -113,7 +121,7 @@ function mapBundle(o, meta = {}, nulls = {}) {
             isDay: o.cur.is_day, precip: o.cur.mm, rain: null, showers: null, snow: null,
             code: o.cur.code, cloud: o.cur.cloud, pressure: nulls.pressure ? null : o.cur.pres, surfacePressure: null,
             wind: o.cur.wind, windDir: o.cur.wd, gusts: nulls.gusts ? null : o.cur.gust, uv: nulls.uv ? null : o.cur.uv,
-            visibility: nulls.visibility ? null : o.cur.vis_km, description: weatherDescription(o.cur.code),
+            visibility: nulls.visibility ? null : o.cur.vis_km, description: weatherDesc(o.cur.code),
         },
         hourly: o.hourly.map((h) => hourIn(h, nulls)),
         daily: days,
@@ -618,3 +626,55 @@ export const stageOf = (g) => (g < 0.04 ? 0 : g < 0.25 ? 1 : g < 0.5 ? 2 : g < 0
 export const THUNDER = new Set([95, 96, 99]);
 export const SNOWY = new Set([71, 73, 75, 77, 85, 86]);
 export const WET = new Set([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82]);
+
+/* ————— synchronous components: formatting, weather icons, assistant intent —————
+ * The engine must be loaded first (app boot awaits engine(); the data layer awaits
+ * it before every call). Each helper crosses the boundary once and frees its buffers. */
+
+function callNumText(fn, args, bigints = 0) {
+    const ex = mustEngine();
+    const cap = 4096;
+    const outP = ex.blood_alloc(cap, 16) >>> 0;
+    const passed = args.map((v, i) => (i < bigints ? BigInt(v) : v));
+    const n = ex[fn](...passed, outP, cap);
+    if (n < 0) { ex.blood_free(outP, cap); throw new Error(`blood ${fn} failed (${n})`); }
+    const s = dec.decode(new Uint8Array(ex.memory.buffer, outP, n));
+    ex.blood_free(outP, cap);
+    return s;
+}
+
+function callJsonText(fn, text) {
+    return callText(mustEngine(), fn, text);
+}
+
+export function tempValueBlood(c, fahrenheit) { return mustEngine().wx_temp_value(c, fahrenheit ? 1 : 0); }
+export function fmtTempStr(c, fahrenheit) { return callNumText('wx_temp_str', [c, fahrenheit ? 1 : 0]); }
+export function fmtTempUStr(c, fahrenheit) { return callNumText('wx_temp_u_str', [c, fahrenheit ? 1 : 0]); }
+export function fmtTempRangeStr(lo, hi, fahrenheit) { return callNumText('wx_temp_range_str', [lo, hi, fahrenheit ? 1 : 0]); }
+export function windPartsBlood(kmh, unitId) { return JSON.parse(callNumText('wx_wind_parts', [kmh, unitId])); }
+export function precipPartsBlood(mm, inch) { return JSON.parse(callNumText('wx_precip_parts', [mm, inch ? 1 : 0])); }
+export function pressurePartsBlood(hpa, inhg) { return JSON.parse(callNumText('wx_pressure_parts', [hpa, inhg ? 1 : 0])); }
+export function compassBlood(deg) { return callNumText('wx_compass', [deg]); }
+export function time12to24Blood(s) { const r = callJsonText('wx_time12to24', String(s ?? '')); return r === '' ? null : r; }
+export function clockStrBlood(s, twelve) { return callJsonText(twelve ? 'wx_clock12' : 'wx_clock24', String(s ?? '')); }
+export function locWallBlood(offsetSec, ms) { return callNumText('wx_loc_wall', [offsetSec, ms]); }
+export function locMinutesBlood(offsetSec, ms) { return Number(mustEngine().wx_loc_minutes(offsetSec, ms)); }
+export function dayDiffBlood(iso, today) { return Number(callJsonText('wx_day_diff', JSON.stringify({ a: iso, b: today }))); }
+export function windChillBlood(t, windKmh) { return JSON.parse(callNumText('wx_wind_chill', [t, windKmh])); }
+export function heatIndexBlood(t, rh) { return JSON.parse(callNumText('wx_heat_index', [t, rh])); }
+export function feelsCausesBlood(temp, feels, windKmh, rh) { return JSON.parse(callNumText('wx_feels_causes', [temp, feels, windKmh, rh])); }
+export function sunTimesBlood(lat, lon, dateStr, offSec) { return JSON.parse(callJsonText('wx_sun_times', JSON.stringify({ lat, lon, date: dateStr, off: offSec }))); }
+export function iconKeyBlood(code, isDay) { return callNumText('wx_icon_key', [Number(code) || 0, isDay ? 1 : 0]); }
+export function iconSvgBlood(code, isDay, cls = '') { return callJsonText('wx_icon_svg', JSON.stringify({ c: Number(code) || 0, d: isDay ? 1 : 0, cls: cls || '' })); }
+export function weatherDesc(code) { return callNumText('wx_icon_desc', [Number(code) || 0]); }
+export function intentBlood(q) { return callJsonText('wx_intent', String(q ?? '')); }
+export function geoPlaceBlood(jsonText) { return callJsonText('wx_geo_place', String(jsonText ?? '')); }
+export function geoSearchBlood(jsonText) { return callJsonText('wx_geo_search', String(jsonText ?? '[]')); }
+export function geoReverseBlood(jsonText) { return callJsonText('wx_geo_reverse', String(jsonText ?? '')); }
+export function geoIpBlood(jsonText) { return callJsonText('wx_geo_ip', String(jsonText ?? '')); }
+export function shortCountryBlood(name) { return callJsonText('wx_geo_short', String(name ?? '')); }
+
+/** Synchronous astronomy (subsolar point + moon phase), engine already loaded. */
+export function astroSync(unixMs) {
+    return callNums(mustEngine(), 'wx_astro', [unixMs], 0);
+}

@@ -1,0 +1,236 @@
+namespace wx.wttr
+
+// wttr.in (j1 format) → the canonical bundle. Lower fidelity: 3 days,
+// 3-hourly steps — flagged `limited` by the caller. All wttr values arrive
+// as JSON strings, so every field parses through std.num.
+// Hourly times are already LOCAL to the area (wttr's weather[].date is a
+// local date), so no timezone conversion happens here — utc offset is 0
+// and the caller marks the timezone approximate.
+
+@derive(std.Json)
+struct WttrCurrent {
+    temp_C: Option<str>,
+    FeelsLikeC: Option<str>,
+    humidity: Option<str>,
+    weatherCode: Option<str>,
+    cloudcover: Option<str>,
+    pressure: Option<str>,
+    visibility: Option<str>,
+    windspeedKmph: Option<str>,
+    winddirDegree: Option<str>,
+    precipMM: Option<str>,
+    isday: Option<str>,
+    localObsDateTime: Option<str>,
+    uvIndex: Option<str>,
+}
+
+@derive(std.Json)
+struct WttrAstro { sunrise: Option<str>, sunset: Option<str> }
+
+@derive(std.Json)
+struct WttrHour {
+    time: str,
+    tempC: Option<str>,
+    FeelsLikeC: Option<str>,
+    humidity: Option<str>,
+    chanceofrain: Option<str>,
+    precipMM: Option<str>,
+    weatherCode: Option<str>,
+    cloudcover: Option<str>,
+    visibility: Option<str>,
+    windspeedKmph: Option<str>,
+    WindGustKmph: Option<str>,
+    winddirDegree: Option<str>,
+    pressure: Option<str>,
+    uvIndex: Option<str>,
+}
+
+@derive(std.Json)
+struct WttrDay {
+    date: str,
+    maxtempC: Option<str>,
+    mintempC: Option<str>,
+    uvIndex: Option<str>,
+    astronomy: Vec<WttrAstro>,
+    hourly: Vec<WttrHour>,
+}
+
+@derive(std.Json)
+struct WttrArea { areaName: Option<Vec<WttrNamed>> }
+
+@derive(std.Json)
+struct WttrNamed { value: Option<str> }
+
+@derive(std.Json)
+struct WttrPayload {
+    current_condition: Vec<WttrCurrent>,
+    weather: Vec<WttrDay>,
+    nearest_area: Option<Vec<WttrArea>>,
+}
+
+// string → f64 (0.0 when absent or unparsable)
+fn pf(o: Option<str>) -> f64 {
+    match o {
+        .Some(s) => match (try std.num.parse_f64(s)) { .Ok(v) => v, .Err(_) => 0.0 },
+        .None => 0.0,
+    }
+}
+
+// wttr.in weather code → WMO (parity with the reference map; 3 = overcast fallback).
+pub fn wttr_code(s: str) -> u64 {
+    let n = wx.chrono.num_of(s, 0, s.len())
+    match n {
+        113 => 0
+        116 => 2
+        119 | 122 => 3
+        143 | 248 | 260 => 45
+        263 | 266 => 51
+        281 => 56
+        284 => 66
+        294 | 299 | 308 => 61
+        302 | 305 | 311 => 63
+        314 => 65
+        317 | 320 | 323 | 350 | 353 | 374 | 377 => 71
+        326 | 329 => 73
+        332 | 335 | 338 => 75
+        356 => 80
+        359 => 82
+        362 | 365 => 81
+        371 => 85
+        386 | 389 | 392 | 395 => 95
+        _ => 3,
+    }
+}
+
+pub fn normalize_wttr(json_text: str, lat: f64, lon: f64) -> wx.providers.Bundle fails { std.json.Bad } {
+    let p: WttrPayload = std.json.decode(json_text)?
+    // no current_condition → empty bundle; the bridge reports "malformed wttr response"
+    if p.current_condition.len() == 0 {
+        return wx.providers.Bundle {
+            timezone: "UTC", utc_offset_seconds: 0, lat: lat, lon: lon,
+            current: wx.providers.Current {
+                time: "", temp: 0.0, feels: 0.0, humidity: 0.0, is_day: true, precip_mm: 0.0,
+                code: 0, cloud: 0.0, pressure: 0.0, wind: 0.0, wind_dir: 0.0, gusts: 0.0,
+            },
+            hourly: Vec.new(), daily: Vec.new(),
+        }
+    }
+    let c = p.current_condition[0]
+
+    // ——— hourly: 3-hourly steps over (up to) 3 local days ———
+    let hourly: Vec<wx.providers.Hour> = Vec.new()
+    let ndays = if p.weather.len() < 3 { p.weather.len() } else { 3 }
+    loop (j: u64 = 0) {
+        if j >= ndays { break }
+        let day = p.weather[j]
+        let sr_min = if day.astronomy.len() > 0 { wx.chrono.parse_12h(day.astronomy[0].sunrise ?? "") } else { 360 }
+        let ss_min = if day.astronomy.len() > 0 { wx.chrono.parse_12h(day.astronomy[0].sunset ?? "") } else { 1200 }
+        loop (k: u64 = 0) {
+            if k >= day.hourly.len() { break }
+            let h = day.hourly[k]
+            let m = wx.chrono.parse_wttr_time(h.time)
+            let t4 = wx.chrono.pad4(h.time)
+            hourly.push(wx.providers.Hour {
+                valid: h.tempC.is_some(),
+                time: "${day.date}T${t4[0..2]}:${t4[2..4]}",
+                temp: pf(h.tempC),
+                feels: pf(h.FeelsLikeC),
+                humidity: pf(h.humidity),
+                precip_prob: pf(h.chanceofrain).round().to_u64(),
+                precip_mm: pf(h.precipMM),
+                code: wttr_code(h.weatherCode ?? "3"),
+                cloud: pf(h.cloudcover),
+                visibility_km: pf(h.visibility),
+                wind: pf(h.windspeedKmph),
+                wind_dir: pf(h.winddirDegree),
+                gusts: pf(h.WindGustKmph),
+                uv: pf(h.uvIndex),
+                is_day: m >= sr_min && m <= ss_min,
+                pressure: pf(h.pressure),
+            })
+            continue(k + 1)
+        }
+        continue(j + 1)
+    }
+
+    // ——— daily rows ———
+    let daily: Vec<wx.providers.Day> = Vec.new()
+    loop (j: u64 = 0) {
+        if j >= ndays { break }
+        let day = p.weather[j]
+        let mid_code = if day.hourly.len() > 0 { wttr_code(day.hourly[0].weatherCode ?? "3") } else { 3 }
+        let precip_total = 0.0
+        let prob_max = 0.0
+        let wind_max = 0.0
+        loop (k: u64 = 0) {
+            if k >= day.hourly.len() { break }
+            let h = day.hourly[k]
+            precip_total = precip_total + pf(h.precipMM)
+            let pr = pf(h.chanceofrain)
+            if pr > prob_max { prob_max = pr }
+            let w = pf(h.windspeedKmph)
+            if w > wind_max { wind_max = w }
+            continue(k + 1)
+        }
+        let sr = if day.astronomy.len() > 0 { day.astronomy[0].sunrise ?? "" } else { "" }
+        let ss = if day.astronomy.len() > 0 { day.astronomy[0].sunset ?? "" } else { "" }
+        let sr_min = wx.chrono.parse_12h(sr)
+        let ss_min = wx.chrono.parse_12h(ss)
+        daily.push(wx.providers.Day {
+            valid: day.maxtempC.is_some(),
+            date: day.date.clone(),
+            code: mid_code,
+            max_temp: pf(day.maxtempC),
+            min_temp: pf(day.mintempC),
+            feels_max: 0.0,
+            feels_min: 0.0,
+            sunrise: if sr_min >= 0 { "${day.date}T${wx.chrono.two(sr_min / 60)}:${wx.chrono.two(sr_min % 60)}" } else { "" },
+            sunset: if ss_min >= 0 { "${day.date}T${wx.chrono.two(ss_min / 60)}:${wx.chrono.two(ss_min % 60)}" } else { "" },
+            daylight_sec: if sr_min >= 0 && ss_min >= 0 { (ss_min - sr_min).to_f64() * 60.0 } else { 0.0 },
+            uv_max: pf(day.uvIndex),
+            precip_mm: precip_total,
+            precip_prob: prob_max.round().to_u64(),
+            wind_max: wind_max,
+            gusts_max: 0.0,
+        })
+        continue(j + 1)
+    }
+
+    // ——— current ———
+    // wttr sometimes omits localObsDateTime; fall back to the first local step
+    let cur_time = wx.chrono.parse_wttr_local(c.localObsDateTime ?? "")
+    let cur_time_final = if cur_time.len() == 16 { cur_time } else { if hourly.len() > 0 { hourly[0].time.clone() } else { "" } }
+    let cur_code = wttr_code(c.weatherCode ?? "3")
+    let tz: str = "UTC"
+    if p.nearest_area.is_some() {
+        let a = p.nearest_area ?? Vec.new()
+        if a.len() > 0 {
+            let names = a[0].areaName ?? Vec.new()
+            if names.len() > 0 {
+                match names[0].value { .Some(v) => tz = v.clone(), .None => () }
+            }
+        }
+    }
+    wx.providers.Bundle {
+        timezone: tz,
+        utc_offset_seconds: 0,
+        lat: lat,
+        lon: lon,
+        current: wx.providers.Current {
+            time: cur_time_final,
+            temp: pf(c.temp_C),
+            feels: pf(c.FeelsLikeC),
+            humidity: pf(c.humidity),
+            is_day: pf(c.isday) == 1.0,
+            precip_mm: pf(c.precipMM),
+            code: cur_code,
+            cloud: pf(c.cloudcover),
+            pressure: pf(c.pressure),
+            wind: pf(c.windspeedKmph),
+            wind_dir: pf(c.winddirDegree),
+            gusts: 0.0,
+        },
+        hourly: move hourly,
+        daily: move daily,
+    }
+}

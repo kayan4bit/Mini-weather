@@ -10,6 +10,7 @@ import { $, $$, esc, toast, prefersReducedMotion } from './core/dom.js';
 import { t, setLocale, detectLocale } from './core/i18n.js';
 import { consentState, grantConsent, denyConsent } from './core/storage.js';
 import { provider } from './data/providers.js';
+import { engine } from './blood.js';
 import { reverseGeocode, ipLocate } from './data/geocoding.js';
 import { start as startRouter, register, go } from './core/router.js';
 import { initHeader, setAlertBadge } from './ui/header.js';
@@ -178,6 +179,7 @@ function initKeys(headerApi) {
 /* ---------------- boot ---------------- */
 async function boot() {
     setLocale(detectLocale());
+    await engine(); // load the Blood engine before any synchronous formatting/icon call
     sky = Sky;
     sky.init($('#sky-canvas'), $('.sky__grad--a'), $('.sky__grad--b'));
     sky.setDefault();

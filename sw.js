@@ -13,7 +13,7 @@
  * All paths resolve against the registration scope, so the app works from any
  * sub-path (GitHub Pages, Cloudflare, a custom domain, …).
  */
-const CACHE = 'bloodyweather-v7-0-0';
+const CACHE = 'bloodyweather-v9-0-0';
 const SCOPE = new URL('./', self.registration.scope);
 const r = (p) => new URL(p, SCOPE).href;
 

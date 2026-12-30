@@ -1,0 +1,89 @@
+namespace wx.astro
+
+// Astronomy engine — subsolar point, sunrise/sunset, moon phase.
+// Ported line-for-line from the almanac-verified implementation and re-verified
+// here against USNO reference values (astro_tests.blood).
+
+const RAD: f64 = 0.017453292519943295
+const DEG: f64 = 57.29577951308232
+
+@derive(Copy)
+pub struct Subsolar { pub lat: f64, pub lon: f64 }
+
+// 0 = normal day, 1 = polar day, 2 = polar night.
+pub type Polar = u8 where self <= 2
+
+@derive(Copy)
+pub struct SunTimes {
+    pub sunrise_min: i64,   // local wall-clock minutes; 0 when polar
+    pub sunset_min: i64,
+    pub polar: Polar,
+}
+
+@derive(Copy)
+pub struct Moon {
+    pub phase: f64,         // 0 = new, 0.25 = first quarter, 0.5 = full
+    pub illum: f64,         // 0..1 illuminated fraction
+    pub name_idx: u64,      // index into the 8 phase names
+}
+
+// Normalise an angle to [0, 360).
+fn norm360(deg: f64) -> f64 { deg.rem_euclid(360.0) }
+
+// Where the sun is directly overhead, from a Unix timestamp in milliseconds.
+// Low-precision NASA formulae: ±0.5° of the almanac, which is ±2 minutes of time.
+pub fn subsolar(unix_ms: f64) -> Subsolar {
+    let n = (unix_ms - 946728000000.0) / 86400000.0   // days since J2000 (2000-01-01 12:00)
+    let gmst = norm360(280.46061837 + 360.98564736629 * n)
+    let m = norm360(357.528 + 0.9856003 * n) * RAD     // mean anomaly
+    let lc = norm360(280.460 + 0.9856474 * n)         // mean longitude
+    let lambda = (lc + 1.915 * m.sin() + 0.020 * (2.0 * m).sin()) * RAD  // ecliptic longitude
+    let eps = (23.439 - 0.0000004 * n) * RAD          // obliquity of the ecliptic
+    let ra = norm360((eps.cos() * lambda.sin()).atan2(lambda.cos()) * DEG)
+    let lon = (ra - gmst + 540.0).rem_euclid(360.0) - 180.0
+    let lat = (eps.sin() * lambda.sin()).asin() * DEG
+    Subsolar { lat: lat, lon: lon }
+}
+
+// Sunrise and sunset in local wall-clock minutes.
+// `noon_ms` is 12:00 UTC of the calendar date being computed;
+// `offset_min` is the location's UTC offset in minutes.
+pub fn sun_times(lat: f64, lon: f64, noon_ms: f64, offset_min: i64) -> SunTimes {
+    let ss = subsolar(noon_ms)
+    let solar_noon_min = 720.0 - (lon - ss.lon) * 4.0  // sun drifts 15° per hour
+    let sin_h = ((-0.833 * RAD).sin() - (lat * RAD).sin() * (ss.lat * RAD).sin())
+        / ((lat * RAD).cos() * (ss.lat * RAD).cos())
+    if sin_h < -1.0 { return SunTimes { sunrise_min: 0, sunset_min: 0, polar: 1 } }
+    if sin_h > 1.0 { return SunTimes { sunrise_min: 0, sunset_min: 0, polar: 2 } }
+    let h = sin_h.acos() * DEG * 4.0                   // minutes of hour angle
+    SunTimes {
+        sunrise_min: to_local(solar_noon_min - h, offset_min),
+        sunset_min: to_local(solar_noon_min + h, offset_min),
+        polar: 0,
+    }
+}
+
+// Minutes-of-day to local wall clock, rounding like the reference implementation.
+fn to_local(m: f64, offset_min: i64) -> i64 {
+    let v = (m + offset_min.to_f64()).round().to_i64() % 1440
+    if v < 0 { v + 1440 } else { v }
+}
+
+// Moon phase from the known new moon of 2000-01-06 18:14 UTC.
+pub fn moon(unix_ms: f64) -> Moon {
+    let SYNODIC: f64 = 29.530588853
+    let days = (unix_ms - 947182440000.0) / 86400000.0
+    let phase = days.rem_euclid(SYNODIC) / SYNODIC
+    let illum = (1.0 - (phase * 2.0 * std.f64.PI).cos()) / 2.0
+    let idx = (phase * 8.0).round().to_u64() % 8
+    Moon { phase: phase, illum: illum, name_idx: idx }
+}
+
+// Minutes of daylight for a normal day; 0 for polar days.
+pub fn daylight_minutes(t: SunTimes) -> i64 {
+    match t.polar {
+        1 => 1440
+        2 => 0
+        _ => t.sunset_min - t.sunrise_min
+    }
+}

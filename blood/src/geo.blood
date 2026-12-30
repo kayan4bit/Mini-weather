@@ -1,0 +1,225 @@
+namespace wx.geo
+
+// Place normalisers — run in Blood. Turn raw geocoder JSON into the canonical
+// place shape: no duplicates, no missing names, short country names, a label.
+
+@derive(std.Json)
+pub struct PlaceIn {
+    pub name: str
+    pub admin1: str
+    pub country: str
+    pub country_code: str
+    pub latitude: f64
+    pub longitude: f64
+    pub timezone: str
+    pub population: f64
+}
+
+@derive(std.Json)
+pub struct Place {
+    pub id: str
+    pub name: str
+    pub admin1: str
+    pub country: str
+    pub country_code: str
+    pub latitude: f64
+    pub longitude: f64
+    pub timezone: str
+    pub population: i64
+    pub label: str
+}
+
+@derive(std.Json)
+struct ReverseIn {
+    city: str,
+    locality: str,
+    principal_subdivision: str,
+    country_name: str,
+    country_code: str,
+    latitude: f64,
+    longitude: f64,
+}
+
+@derive(std.Json)
+pub struct ReversePlace {
+    pub name: str,
+    pub admin1: str,
+    pub country: str,
+    pub country_code: str,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub label: str,
+}
+
+@derive(std.Json)
+struct IpIn {
+    success: bool,
+    city: str,
+    reg: str,
+    country: str,
+    country_code: str,
+    latitude: f64,
+    longitude: f64,
+}
+
+@derive(std.Json)
+pub struct IpPlace {
+    pub name: str,
+    pub admin1: str,
+    pub country: str,
+    pub country_code: str,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub label: str,
+}
+
+pub fn short_country(move name: str) -> str {
+    if name == "United Kingdom of Great Britain and Northern Ireland" { return "United Kingdom" }
+    if name == "United States of America" { return "United States" }
+    if name == "Russian Federation" { return "Russia" }
+    if name == "People's Republic of China" { return "China" }
+    if name == "Republic of Korea" { return "South Korea" }
+    if name == "Democratic People's Republic of Korea" { return "North Korea" }
+    if name == "United Mexican States" { return "Mexico" }
+    if name == "Islamic Republic of Iran" { return "Iran" }
+    if name == "Syrian Arab Republic" { return "Syria" }
+    if name == "Viet Nam" { return "Vietnam" }
+    if name == "Lao People's Democratic Republic" { return "Laos" }
+    if name == "Brunei Darussalam" { return "Brunei" }
+    if name == "Republic of Moldova" { return "Moldova" }
+    if name == "Bolivia (Plurinational State of)" { return "Bolivia" }
+    if name == "Venezuela (Bolivarian Republic of)" { return "Venezuela" }
+    if name == "United Republic of Tanzania" { return "Tanzania" }
+    if name == "Myanmar (Burma)" { return "Myanmar" }
+    if name == "Congo (Democratic Republic of the)" { return "DR Congo" }
+    if name == "Congo (Republic of the)" { return "Congo" }
+    if name == "Libyan Arab Jamahiriya" { return "Libya" }
+    if name == "Republic of the Sudan" { return "Sudan" }
+    if name == "Micronesia (Federated States of)" { return "Micronesia" }
+    if name == "Federated States of Micronesia" { return "Micronesia" }
+    if name == "Holy See (Vatican City State)" { return "Vatican City" }
+    if name == "Republic of North Macedonia" { return "North Macedonia" }
+    if name == "Federative Republic of Brazil" { return "Brazil" }
+    if name == "Republic of India" { return "India" }
+    if name == "Republic of the Philippines" { return "Philippines" }
+    if name == "Republic of South Africa" { return "South Africa" }
+    if name == "Commonwealth of Australia" { return "Australia" }
+    if name == "French Republic" { return "France" }
+    if name == "Kingdom of Spain" { return "Spain" }
+    if name == "Italian Republic" { return "Italy" }
+    name
+}
+
+fn finite(v: f64) -> bool {
+    if v != v { return false }
+    if v > 1.0e12 { return false }
+    if v < -1.0e12 { return false }
+    true
+}
+
+fn same_ci(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    loop (i: u64 = 0) {
+        if i >= a.len() { break }
+        let x = a.byte(i)
+        let y = b.byte(i)
+        let lx = if x >= 65 && x <= 90 { x + 32 } else { x }
+        let ly = if y >= 65 && y <= 90 { y + 32 } else { y }
+        if lx != ly { return false }
+        continue(i + 1)
+    }
+    true
+}
+
+fn join_label(name: str, admin: str, country: str) -> str {
+    let out = "${name}"
+    if admin.len() > 0 { out.push(", "); out.push(admin) }
+    if country.len() > 0 { out.push(", "); out.push(country) }
+    out
+}
+
+pub fn place(p: PlaceIn) -> Option<Place> {
+    if !finite(p.latitude) || !finite(p.longitude) { return .None }
+    let name = if p.name.len() == 0 { "Unknown place" } else { p.name.clone() }
+    let admin = if p.admin1.len() > 0 && !same_ci(p.admin1, p.name) { p.admin1.clone() } else { "" }
+    let country = p.country.clone()
+    let id = "${wx.fmt.fixed(p.latitude, 2)},${wx.fmt.fixed(p.longitude, 2)}"
+    let label = join_label(name, admin, country)
+    .Some(Place {
+        id,
+        name,
+        admin1: admin,
+        country,
+        country_code: p.country_code.clone(),
+        latitude: p.latitude,
+        longitude: p.longitude,
+        timezone: p.timezone.clone(),
+        population: p.population.round().to_i64(),
+        label,
+    })
+}
+
+/// Raw single place object → normalised place JSON, or "" when not usable.
+pub fn place_from_json(text: str) -> str {
+    let p = std.json.decode<PlaceIn>(text) catch { _ => return "" }
+    match place(p) {
+        .Some(v) => std.json.encode(v),
+        .None => "",
+    }
+}
+
+/// Raw Open-Meteo search result array → normalised place array JSON.
+pub fn search_from_json(text: str) -> str {
+    let raws = std.json.decode<Vec<PlaceIn>>(text) catch { _ => return "[]" }
+    let out: Vec<Place> = Vec.new()
+    loop (i: u64 = 0) {
+        if i >= raws.len() { break }
+        let r = raws[i]
+        let pin = PlaceIn {
+            name: r.name.clone(), admin1: r.admin1.clone(), country: r.country.clone(),
+            country_code: r.country_code.clone(), latitude: r.latitude, longitude: r.longitude,
+            timezone: r.timezone.clone(), population: r.population,
+        }
+        match place(pin) {
+            .Some(v) => out.push(v),
+            .None => {}
+        }
+        continue(i + 1)
+    }
+    std.json.encode(out)
+}
+
+/// Raw BigDataCloud reverse-geocode object → normalised place JSON, or "".
+pub fn reverse_from_json(text: str) -> str {
+    let d = std.json.decode<ReverseIn>(text) catch { _ => return "" }
+    if !finite(d.latitude) || !finite(d.longitude) { return "" }
+    let name = if d.city.len() > 0 { d.city.clone() }
+        else { if d.locality.len() > 0 { d.locality.clone() }
+        else { if d.principal_subdivision.len() > 0 { d.principal_subdivision.clone() }
+        else { d.country_name.clone() } } }
+    if name.len() == 0 { return "" }
+    let admin = if d.principal_subdivision.len() > 0 && d.principal_subdivision != name { d.principal_subdivision.clone() } else { "" }
+    let country = short_country(d.country_name)
+    let label = join_label(name, admin, country)
+    let out = ReversePlace {
+        name, admin1: admin, country, country_code: d.country_code.clone(),
+        latitude: d.latitude, longitude: d.longitude, label,
+    }
+    std.json.encode(out)
+}
+
+/// Raw ipwho.is response → approximate place JSON, or "" when not usable.
+pub fn ip_from_json(text: str) -> str {
+    let d = std.json.decode<IpIn>(text) catch { _ => return "" }
+    if !d.success { return "" }
+    if !finite(d.latitude) || !finite(d.longitude) { return "" }
+    let name = if d.city.len() > 0 { d.city.clone() } else { "Approximate location" }
+    let admin = if d.reg.len() > 0 && d.reg != name { d.reg.clone() } else { "" }
+    let country = d.country.clone()
+    let label = join_label(name, admin, country)
+    let out = IpPlace {
+        name, admin1: admin, country, country_code: d.country_code.clone(),
+        latitude: d.latitude, longitude: d.longitude, label,
+    }
+    std.json.encode(out)
+}

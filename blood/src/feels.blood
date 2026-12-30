@@ -11,7 +11,7 @@ pub struct Cause { pub kind: u8, pub delta: f64 }   // 1 = wind, 2 = humidity
 
 // Wind chill is only defined for air at or below 10°C and wind above 4.8 km/h.
 pub fn wind_chill(t_c: f64, wind_kmh: f64) -> f64 {
-    if t_c > 10.0 || wind_kmh < 4.8 { return t_c }
+    if t_c > 10.0 || wind_kmh <= 4.8 { return t_c }
     let v = std.f64.pow(wind_kmh, 0.16)
     13.12 + 0.6215 * t_c - 11.37 * v + 0.3965 * t_c * v
 }
@@ -28,6 +28,11 @@ pub fn heat_index(t_c: f64, rh_pct: f64) -> f64 {
         // NWS dry-bulb adjustment
         let adj = ((13.0 - r) / 4.0) * std.f64.sqrt((17.0 - std.f64.abs(t - 95.0)) / 17.0)
         return (hi_f - adj - 32.0) / 1.8
+    }
+    if r > 85.0 && t >= 80.0 && t <= 87.0 {
+        // NWS humid adjustment
+        let adj = ((r - 85.0) / 10.0) * ((87.0 - t) / 5.0)
+        return (hi_f + adj - 32.0) / 1.8
     }
     (hi_f - 32.0) / 1.8
 }

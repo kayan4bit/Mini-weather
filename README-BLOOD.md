@@ -1,0 +1,56 @@
+# BloodyWeather — Blood everywhere
+
+## What runs in Blood
+The whole computation layer is in `blood/` and builds to `blood/wx.wasm`:
+
+| Module | Role |
+| --- | --- |
+| `providers.blood`, `metno.blood`, `nws.blood`, `wttr.blood` | decode weather provider JSON into one bundle |
+| `astro.blood`, `chrono.blood`, `units.blood`, `fmt.blood` | sun, moon, time, units, formatting |
+| `feels.blood`, `insights.blood`, `garden.blood`, `roast.blood` | feels-like maths, advisories, garden, roast |
+| `icons.blood`, `assistant.blood`, `geo.blood` | icon SVG + text, assistant intent, geocoding normalisers |
+| `bridge.blood` | the exported wasm entry points |
+
+The website `js/blood.js` loads `wx.wasm` and checks its SHA-256 before it runs.
+The thin JavaScript left in `js/` only touches the DOM, network and WebGL,
+which wasm cannot reach directly.
+
+Engine tests: `cd blood && blood test` — 59 tests pass.
+Site tests: `node --test tests/*.test.mjs` — 68 tests pass.
+
+## Android app (Blood Native · Plasma)
+`mobile/` is a standalone Blood Native app. It has no JavaScript,
+no React Native and no WebView.
+
+- `mobile/src/main.blood` — the whole app: state, updates and views.
+- `mobile/src/engine/` — a copy of the shared `blood/src` engine
+  (keep it in sync with `mobile/scripts/sync-engine.sh`).
+- `mobile/plasma.json` — app permissions: location and notifications.
+
+What the app does:
+- Asks for location, reads the GPS fix, fetches live Open-Meteo weather.
+- Shows current conditions, the next 10 hours and the next 7 days.
+- Builds forecast advisories in Blood and can schedule local alerts
+  for severe ones (once per day).
+- Refreshes every 10 minutes.
+- Sends coordinates only to Open-Meteo. No account, no cookies, no tracking.
+
+App tests: `blood test` inside the app workspace — 4 app tests pass.
+
+### Build the APK
+```bash
+export JAVA_HOME=$HOME/android-tools/jdk21
+export ANDROID_HOME=$HOME/android-tools/sdk
+export ANDROID_NDK_HOME=$HOME/android-tools/sdk/ndk/27.1.12297006
+export BLOOD_CC="$(echo $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/*/bin)/clang"
+cd $HOME/blood-native
+./standalone/build android <path>/mobile
+# output: .build/android/Tour.apk  (signed debug APK, arm64-v8a)
+```
+The built APK is in `mobile/build/BloodyWeather-1.0.0.apk`.
+Package: `dev.bloodnative.plasma.bloodyweather`.
+Permissions: INTERNET, ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION,
+POST_NOTIFICATIONS.
+
+Note: the APK was built and signature-checked, but not run on a device
+or emulator here.
