@@ -15,6 +15,14 @@ export default {
       }
       return new Response('Not found', { status: 404 });
     }
-    return env.ASSETS.fetch(request);
+    // Private by default: no referrer, no sniffing, no framing.
+    const res = await env.ASSETS.fetch(request);
+    const h = new Headers(res.headers);
+    h.set('Referrer-Policy', 'no-referrer');
+    h.set('X-Content-Type-Options', 'nosniff');
+    h.set('X-Frame-Options', 'DENY');
+    h.set('Permissions-Policy', 'geolocation=(self), camera=(), microphone=(), interest-cohort=()');
+    h.set('Cross-Origin-Opener-Policy', 'same-origin');
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
   },
 };
