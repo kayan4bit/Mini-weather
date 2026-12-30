@@ -1,0 +1,63 @@
+namespace wx.astro
+
+// Almanac verification — the same USNO reference values the JS implementation
+// was verified against, now run against the Blood port.
+
+const NOV3: f64 = 1793707200000.0
+const FEB11: f64 = 1770811200000.0
+const DEC30: f64 = 1798632000000.0
+const JUN21: f64 = 1782043200000.0
+const JAN3: f64 = 1767441600000.0
+const DEC31: f64 = 1798718400000.0
+
+fn near(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+test "subsolar longitude matches the equation of time" {
+    let nov = subsolar(NOV3)
+    assert near(nov.lon, -4.1, 0.5)
+    let feb = subsolar(FEB11)
+    assert near(feb.lon, 3.5, 0.5)
+}
+
+test "subsolar latitude tracks the seasons" {
+    assert near(subsolar(DEC30).lat, -23.1, 0.3)
+    assert near(subsolar(JUN21).lat, 23.44, 0.3)
+}
+
+test "sunrise and sunset in Amsterdam, winter" {
+    let t = sun_times(52.37, 4.9, DEC30, 60)
+    assert t.polar == 0
+    assert t.sunrise_min == 8 * 60 + 51
+    assert t.sunset_min == 16 * 60 + 35
+    assert daylight_minutes(t) == 464
+}
+
+test "sunrise and sunset in Amsterdam, summer (DST)" {
+    let t = sun_times(52.37, 4.9, JUN21, 120)
+    assert t.polar == 0
+    assert t.sunrise_min == 5 * 60 + 18
+    assert t.sunset_min == 22 * 60 + 6
+}
+
+test "polar night and midnight sun in Tromsø" {
+    let winter = sun_times(69.65, 18.96, DEC30, 60)
+    assert winter.polar == 2
+    assert daylight_minutes(winter) == 0
+    let summer = sun_times(69.65, 18.96, JUN21, 120)
+    assert summer.polar == 1
+    assert daylight_minutes(summer) == 1440
+}
+
+test "new year's eve still computes" {
+    let t = sun_times(52.37, 4.9, DEC31, 60)
+    assert t.polar == 0
+    assert t.sunrise_min > 8 * 60
+    assert t.sunset_min < 17 * 60
+}
+
+test "moon near the known full moon of 2026-01-03" {
+    let m = moon(JAN3)
+    assert near(m.phase, 0.5, 0.04)
+    assert m.illum > 0.95
+    assert m.name_idx == 4 || m.name_idx == 3
+}

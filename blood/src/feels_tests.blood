@@ -1,0 +1,26 @@
+namespace wx.feels
+
+test "wind chill only fires in its valid range" {
+    assert wind_chill(15.0, 30.0) == 15.0
+    assert wind_chill(-10.0, 40.0) < -10.0
+    let wc = wind_chill(-5.0, 30.0)
+    assert wc > -13.5 && wc < -12.5
+}
+
+test "heat index only fires above 27c" {
+    assert heat_index(20.0, 90.0) == 20.0
+    assert heat_index(34.0, 80.0) > 34.0
+}
+
+test "feels like reports the right cause" {
+    let cold = feels_like(-5.0, 30.0, 60.0)
+    assert cold.feels < -5.0
+    assert cold.causes.len() == 1
+    assert cold.causes[0].kind == 1
+    let hot = feels_like(34.0, 5.0, 80.0)
+    assert hot.feels > 34.0
+    assert hot.causes[0].kind == 2
+    let mild = feels_like(18.0, 8.0, 50.0)
+    assert mild.causes.is_empty()
+    assert mild.feels == 18.0
+}

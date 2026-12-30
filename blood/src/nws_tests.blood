@@ -1,0 +1,103 @@
+namespace wx.nws
+
+test "severity normalisation" {
+    assert normalize_severity("Extreme") == "extreme"
+    assert normalize_severity("SEVERE") == "severe"
+    assert normalize_severity("Moderate") == "moderate"
+    assert normalize_severity("Minor") == "minor"
+    assert normalize_severity("whatever") == "unknown"
+    assert normalize_severity("") == "unknown"
+}
+
+test "us coverage bounding box" {
+    assert in_nws_area(40.7128, -74.0060)          // New York
+    assert in_nws_area(64.2, -149.5)              // Fairbanks
+    assert in_nws_area(21.3, -157.9)              // Honolulu
+    assert in_nws_area(18.2, -66.5)               // San Juan
+    assert !in_nws_area(51.5, -0.12)              // London
+    assert !in_nws_area(35.7, 139.7)              // Tokyo
+    assert !in_nws_area(59.91, 10.75)              // Oslo
+}
+
+test "points meta extracts timezone grid and city" {
+    provide { std.sys.Host } {
+        let json = std.sys.Fs.read_text("fixtures/nws-points-nyc.json")?
+        let m = points_meta(json)?
+        assert m.timezone == "America/New_York"
+        assert m.grid == "OKX/33,42"
+        assert m.city == "New York"
+    }
+}
+
+test "normalize the real captured nyc gridpoints payload" {
+    provide { std.sys.Host } {
+        let json = std.sys.Fs.read_text("fixtures/nws-grid-nyc.json")?
+        // America/New_York is UTC-5 in late December (EST)
+        let b = normalize_grid(json, 40.7128, -74.0060, -18000, wx.chrono.parse_iso_ms("2026-12-30T16:30:00Z"))?
+        // hourly rows were materialised from the interval expansion
+        assert b.hourly.len() > 24 && b.hourly.len() <= 96
+        assert b.hourly[0].time.len() == 16
+        // first temperature 4.44 °C at 08:00 local (13:00Z − 5h = 08:00)
+        assert b.current.temp > -20.0 && b.current.temp < 40.0
+        // skyCover mapped to a WMO code
+        assert b.current.code == 0 || b.current.code == 2 || b.current.code == 3
+        // wind in km/h (uom wmoUnit:km_h-1), direction in degrees
+        assert b.current.wind > 0.0
+        assert b.current.wind_dir >= 0.0 && b.current.wind_dir <= 360.0
+        // relativeHumidity and windGust are now carried (the dead JS path dropped them)
+        assert b.hourly[0].gusts >= 0.0
+        // daily rows grouped by local date
+        assert b.daily.len() >= 2 && b.daily.len() <= 7
+        assert b.daily[0].date.len() == 10
+        loop (j: u64 = 0) {
+            if j >= b.daily.len() { break }
+            assert b.daily[j].min_temp <= b.daily[j].max_temp
+            continue(j + 1)
+        }
+    }
+}
+
+test "interval parsing" {
+    assert interval_seconds("2026-12-30T08:00:00+00:00/PT4H") == 14400
+    assert interval_seconds("2026-12-30T08:00:00+00:00/PT1H") == 3600
+    assert interval_seconds("2026-12-30T08:00:00+00:00/PT30M") == 1800
+    // malformed duration falls back to one hour
+    assert interval_seconds("2026-12-30T08:00:00+00:00") == 3600
+}
+
+test "sky cover to wmo" {
+    assert code_of_sky(0.0) == 0
+    assert code_of_sky(19.9) == 0
+    assert code_of_sky(20.0) == 2
+    assert code_of_sky(49.9) == 2
+    assert code_of_sky(50.0) == 3
+    assert code_of_sky(100.0) == 3
+}
+
+test "alerts normalisation on the captured sample" {
+    provide { std.sys.Host } {
+        let path = "fixtures/nws-alerts-sample.json"
+        let exists = std.sys.Fs.exists(path)?
+        if exists {
+            let json = std.sys.Fs.read_text(path)?
+            let alerts = normalize_alerts(json)?
+            loop (i: u64 = 0) {
+                if i >= alerts.len() { break }
+                let a = alerts[i]
+                assert a.id.len() > 0
+                assert a.event.len() > 0
+                assert a.severity == "extreme" || a.severity == "severe" || a.severity == "moderate" || a.severity == "minor" || a.severity == "unknown"
+                assert a.headline.len() > 0
+                assert a.description.len() <= 800
+                continue(i + 1)
+            }
+        }
+    }
+}
+
+test "malformed json fails cleanly" {
+    let r = try normalize_alerts("{ nope")
+    assert r.is_err()
+    let r2 = try normalize_grid("{ nope", 0.0, 0.0, 0, 0.0)
+    assert r2.is_err()
+}

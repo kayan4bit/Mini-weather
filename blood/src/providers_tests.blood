@@ -1,0 +1,29 @@
+namespace wx.providers
+
+test "normalize the real captured open-meteo payload" {
+    provide { std.sys.Host } {
+        let json = std.sys.Fs.read_text("fixtures/forecast.json")?
+        let b = normalize_open_meteo(json)?
+        assert b.timezone == "Europe/London"
+        assert b.utc_offset_seconds == 0
+        assert b.hourly.len() == 552
+        assert b.daily.len() == 23
+        assert b.current.temp > -20.0 && b.current.temp < 45.0
+        assert b.daily[7].sunrise.len() == 16
+        // visibility is converted from metres to kilometres
+        let vis = b.hourly[0].visibility_km
+        assert vis > 0.0 && vis < 100.0
+        // every hour carries a code
+        let i: u64 = 0
+        loop (i: u64 = 0) {
+            if i >= 10 { break }
+            assert b.hourly[i].time.len() == 16
+            continue(i + 1)
+        }
+    }
+}
+
+test "malformed json fails cleanly" {
+    let r = try normalize_open_meteo("{ nope")
+    assert r.is_err()
+}

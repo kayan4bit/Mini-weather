@@ -1,0 +1,44 @@
+namespace wx.bridge
+
+fn n2cap(v: Vec<u8>) -> u64 { v.len() }
+
+test "date to unix ms matches the epoch" {
+    // 2026-12-30 12:00 UTC
+    assert date_noon_ms("2026-12-30") == 1798632000000.0
+    // 2000-01-01 12:00 UTC
+    assert date_noon_ms("2000-01-01") == 946728000000.0
+    // 1970-01-01
+    assert date_noon_ms("1970-01-01") == 43200000.0
+}
+
+test "normalize export returns canonical json for the real fixture" {
+    provide { std.sys.Host } {
+        let json = std.sys.Fs.read_text("fixtures/forecast.json")?
+        let inp = std.bytes.of_str(json)
+        let cap = inp.len() * 3 + 65536
+        let out: Vec<u8> = Vec.filled(cap, 0)
+        let n = wx_normalize(inp.view_of(), mut out.slice_mut(0, n2cap(out)))
+        assert n > 1000
+        let txt = match (try std.text.from_utf8_slice(out.slice(0, n.to_u64()))) { .Ok(t) => t, .Err(_) => "" }
+        assert txt.contains("\"tz\":\"Europe/London\"")
+        assert txt.contains("\"sr_min\":")
+        assert txt.contains("\"hourly\":[")
+        // the sun times for London on 2026-12-30: sunrise 08:05 → 485 min
+        assert txt.contains("\"sr_min\":485")
+    }
+}
+
+test "insights export reports outfit and advisories" {
+    provide { std.sys.Host } {
+        let json = std.sys.Fs.read_text("fixtures/forecast.json")?
+        let inp = std.bytes.of_str(json)
+        let cap = inp.len() * 3 + 65536
+        let out: Vec<u8> = Vec.filled(cap, 0)
+        let n = wx_insights(inp.view_of(), mut out.slice_mut(0, n2cap(out)))
+        assert n > 40
+        let txt = match (try std.text.from_utf8_slice(out.slice(0, n.to_u64()))) { .Ok(t) => t, .Err(_) => "" }
+        assert txt.contains("\"outfit\":{")
+        assert txt.contains("\"advisories\":[")
+        assert txt.contains("\"walk_score\":")
+    }
+}

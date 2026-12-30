@@ -1,0 +1,73 @@
+namespace wx.chrono
+
+@derive(Copy)
+struct Case { y: i64, m: i64, d: i64 }
+
+test "civil ↔ days round-trip" {
+    let cases: Vec<Case> = Vec.new()
+    cases.push(Case { y: 1970, m: 1, d: 1 })
+    cases.push(Case { y: 2000, m: 2, d: 29 })
+    cases.push(Case { y: 2026, m: 12, d: 31 })
+    cases.push(Case { y: 2027, m: 1, d: 1 })
+    loop (i: u64 = 0) {
+        if i >= cases.len() { break }
+        let c = cases[i]
+        let z = days_from_civil(c.y, c.m, c.d)
+        let back = civil_from_days(z)
+        assert back.y == c.y && back.m == c.m && back.d == c.d
+        continue(i + 1)
+    }
+    assert days_from_civil(1970, 1, 1) == 0
+    assert days_from_civil(2026, 12, 31) == 20818
+}
+
+test "iso parse with zones" {
+    let ms = parse_iso_ms("2026-12-31T09:30:00Z")
+    assert ms > 1700000000000.0
+    // same instant written with a +01:00 zone
+    let ms2 = parse_iso_ms("2026-12-31T10:30:00+01:00")
+    assert ms2 == ms
+    assert parse_iso_ms("nope") == 0.0
+}
+
+test "local iso formatting" {
+    let ms = parse_iso_ms("2026-12-31T23:45:00Z")
+    assert local_iso(ms, 0) == "2026-12-31T23:45"
+    assert local_iso(ms, 3600) == "2027-01-01T00:45"
+    assert local_iso(ms, -7200) == "2026-12-31T21:45"
+}
+
+test "slices of iso strings" {
+    let t = "2026-12-31T08:15"
+    assert date_of(t) == "2026-12-31"
+    assert minute_of(t) == 495
+    assert hhmm_of(t) == "08:15"
+    assert date_of("") == ""
+    assert minute_of("short") == -1
+}
+
+test "12-hour clock parsing" {
+    assert parse_12h("09:20 AM") == 560
+    assert parse_12h("03:20 PM") == 920
+    assert parse_12h("12:00 AM") == 0
+    assert parse_12h("12:00 PM") == 720
+    assert parse_12h("junk") == -1
+}
+
+test "wttr time and duration parsing" {
+    assert parse_wttr_time("0") == 0
+    assert parse_wttr_time("300") == 180
+    assert parse_wttr_time("1500") == 900
+    assert parse_wttr_time("2330") == 1410
+    assert parse_duration("PT1H") == 3600
+    assert parse_duration("PT4H") == 14400
+    assert parse_duration("PT30M") == 1800
+    assert parse_duration("P1DT2H") == 93600
+    assert parse_duration("") == 0
+}
+
+test "wttr local observation datetime" {
+    assert parse_wttr_local("2026-12-30 04:53 PM") == "2026-12-30T16:53"
+    assert parse_wttr_local("2026-12-30 09:20 AM") == "2026-12-30T09:20"
+    assert parse_wttr_local("bad") == ""
+}

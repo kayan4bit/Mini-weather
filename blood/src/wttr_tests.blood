@@ -1,0 +1,90 @@
+namespace wx.wttr
+
+test "wttr code map parity with the reference" {
+    assert wttr_code("113") == 0
+    assert wttr_code("116") == 2
+    assert wttr_code("119") == 3
+    assert wttr_code("122") == 3
+    assert wttr_code("143") == 45
+    assert wttr_code("248") == 45
+    assert wttr_code("260") == 45
+    assert wttr_code("263") == 51
+    assert wttr_code("266") == 51
+    assert wttr_code("281") == 56
+    assert wttr_code("284") == 66
+    assert wttr_code("294") == 61
+    assert wttr_code("299") == 61
+    assert wttr_code("308") == 61
+    assert wttr_code("302") == 63
+    assert wttr_code("305") == 63
+    assert wttr_code("311") == 63
+    assert wttr_code("314") == 65
+    assert wttr_code("317") == 71
+    assert wttr_code("320") == 71
+    assert wttr_code("323") == 71
+    assert wttr_code("326") == 73
+    assert wttr_code("329") == 73
+    assert wttr_code("332") == 75
+    assert wttr_code("335") == 75
+    assert wttr_code("338") == 75
+    assert wttr_code("350") == 71
+    assert wttr_code("353") == 71
+    assert wttr_code("356") == 80
+    assert wttr_code("359") == 82
+    assert wttr_code("362") == 81
+    assert wttr_code("365") == 81
+    assert wttr_code("371") == 85
+    assert wttr_code("374") == 71
+    assert wttr_code("377") == 71
+    assert wttr_code("386") == 95
+    assert wttr_code("389") == 95
+    assert wttr_code("392") == 95
+    assert wttr_code("395") == 95
+    assert wttr_code("garbage") == 3
+    assert wttr_code("") == 3
+}
+
+test "normalize the real captured oslo payload" {
+    provide { std.sys.Host } {
+        let json = std.sys.Fs.read_text("fixtures/wttr-oslo.json")?
+        let b = normalize_wttr(json, 59.91, 10.75)?
+        // current is the observed condition, local time
+        assert b.current.time.len() == 16
+        assert b.current.temp > -30.0 && b.current.temp < 50.0
+        assert b.current.feels > -30.0 && b.current.feels < 50.0
+        assert b.current.humidity >= 0.0 && b.current.humidity <= 100.0
+        assert b.current.code <= 99
+        assert b.current.wind >= 0.0
+        assert b.current.wind_dir >= 0.0 && b.current.wind_dir <= 360.0
+        // 3 days × 8 three-hourly steps = 24 hourly rows
+        assert b.hourly.len() == 24
+        assert b.daily.len() == 3
+        // every hourly time is local "YYYY-MM-DDTHH:MM"
+        assert b.hourly[0].time.len() == 16
+        assert b.hourly[0].time.ends_with(":00")
+        // precip probability is 0..100
+        assert b.hourly[0].precip_prob <= 100
+        // daily rows carry min ≤ max and the day date
+        assert b.daily[0].date.len() == 10
+        loop (j: u64 = 0) {
+            if j >= b.daily.len() { break }
+            assert b.daily[j].min_temp <= b.daily[j].max_temp
+            // sunrise/sunset were parsed from the 12-hour astronomy fields
+            assert b.daily[j].sunrise.len() == 16
+            assert b.daily[j].sunset.len() == 16
+            continue(j + 1)
+        }
+        // timezone came from nearest_area
+        assert b.timezone.len() > 0
+    }
+}
+
+test "empty current_condition yields the empty bundle" {
+    let b = normalize_wttr("{\"current_condition\":[],\"weather\":[]}", 0.0, 0.0)?
+    assert b.hourly.len() == 0 && b.daily.len() == 0
+}
+
+test "malformed json fails cleanly" {
+    let r = try normalize_wttr("{ nope", 0.0, 0.0)
+    assert r.is_err()
+}

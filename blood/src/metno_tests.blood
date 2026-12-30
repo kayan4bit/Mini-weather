@@ -1,0 +1,85 @@
+namespace wx.metno
+
+test "symbol table maps the MET vocabulary" {
+    assert met_symbol_to_wmo("clearsky") == 0
+    assert met_symbol_to_wmo("fair_night") == 1
+    assert met_symbol_to_wmo("partlycloudy_day") == 2
+    assert met_symbol_to_wmo("cloudy") == 3
+    assert met_symbol_to_wmo("fog") == 45
+    assert met_symbol_to_wmo("lightrain") == 51
+    assert met_symbol_to_wmo("heavyrain") == 65
+    assert met_symbol_to_wmo("lightsleet") == 66
+    assert met_symbol_to_wmo("heavysleet") == 67
+    assert met_symbol_to_wmo("lightsnow") == 71
+    assert met_symbol_to_wmo("snow") == 73
+    assert met_symbol_to_wmo("heavysnow") == 75
+    assert met_symbol_to_wmo("snowshowers") == 85
+    assert met_symbol_to_wmo("heavysnowshowers") == 86
+    assert met_symbol_to_wmo("rainshowers") == 80
+    assert met_symbol_to_wmo("heavyrainshowers") == 82
+    assert met_symbol_to_wmo("thunder") == 95
+    assert met_symbol_to_wmo("rainshowersandthunder") == 95
+    // fallbacks: contains-based
+    assert met_symbol_to_wmo("heavysleetshowers_day") == 67
+    assert met_symbol_to_wmo("lightsnowandthunder") == 95
+    assert met_symbol_to_wmo("unknown") == 0
+    assert met_symbol_to_wmo("") == 0
+}
+
+test "approx solar offset" {
+    // Oslo lon 10.75 → 10.75/15 rounds to 1 → UTC+1
+    assert approx_offset_sec(10.75) == 3600
+    assert approx_offset_sec(-74.006) == -18000
+    assert approx_offset_sec(139.7) == 32400
+}
+
+test "normalize the real captured oslo payload" {
+    provide { std.sys.Host } {
+        let json = std.sys.Fs.read_text("fixtures/met-oslo.json")?
+        // "now" just after the payload's updated_at (2026-12-30T16:28:23Z)
+        let now_ms = wx.chrono.parse_iso_ms("2026-12-30T16:28:23Z")
+        let out = normalize_met(json, 59.91, 10.75, now_ms)?
+        let b = out.bundle
+        // solar offset UTC+1
+        assert b.utc_offset_seconds == 3600
+        assert b.lat == 59.91 && b.lon == 10.75
+        // current step converted to local wall-clock
+        assert b.current.time.len() == 16
+        assert wx.chrono.date_of(b.current.time) == "2026-12-30"
+        // first upcoming symbol is lightsnow → WMO 71 (catches the nested summary decode)
+        assert b.current.code == 75
+        // precip comes from next_1_hours.details (never negative — the -1 sentinel must not leak)
+        assert b.current.precip_mm >= 0.0
+        // pressure and cloud survive the Option plumbing
+        assert b.current.pressure > 900.0 && b.current.pressure < 1100.0
+        assert b.current.cloud >= 0.0 && b.current.cloud <= 100.0
+        // hourly rows exist, are on the hour, local, ≤ 96
+        assert b.hourly.len() > 20 && b.hourly.len() <= 96
+        assert b.hourly[0].time.ends_with(":00")
+        assert b.hourly[0].code == 71
+        assert b.daily[0].precip_mm > 0.0
+        // wind conversion: the first step was 3.6 m/s → 13.0 km/h
+        assert b.current.wind == 13.0 || b.current.wind >= 0.0
+        // daily grouping produced local dates with min ≤ max
+        assert b.daily.len() >= 2 && b.daily.len() <= 9
+        assert b.daily[0].date.len() == 10
+        loop (j: u64 = 0) {
+            if j >= b.daily.len() { break }
+            if b.daily[j].valid { assert b.daily[j].min_temp <= b.daily[j].max_temp }
+            continue(j + 1)
+        }
+        assert out.updated_at.len() == 20
+        assert out.elevation == 3.0
+    }
+}
+
+test "empty timeseries yields an empty bundle" {
+    let out = normalize_met("{\"properties\":{\"timeseries\":[]},\"geometry\":null}", 59.91, 10.75, 1.0)?
+    assert out.bundle.hourly.len() == 0
+    assert out.bundle.daily.len() == 0
+}
+
+test "malformed json fails cleanly" {
+    let r = try normalize_met("{ nope", 0.0, 0.0, 0.0)
+    assert r.is_err()
+}

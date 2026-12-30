@@ -1,0 +1,76 @@
+namespace wx.garden
+
+fn nice_day() -> DayWeather { DayWeather { t_min: 14.0, t_max: 23.0, sunshine_sec: 8.0 * 3600.0, precip_mm: 1.0, code: 0, wind_max_kmh: 10.0, estimated: false } }
+fn cold_day() -> DayWeather { DayWeather { t_min: 2.0, t_max: 8.0, sunshine_sec: 2.0 * 3600.0, precip_mm: 0.1, code: 3, wind_max_kmh: 12.0, estimated: false } }
+fn frozen_day() -> DayWeather { DayWeather { t_min: -8.0, t_max: -2.0, sunshine_sec: 1.0 * 3600.0, precip_mm: 0.0, code: 0, wind_max_kmh: 8.0, estimated: false } }
+
+fn month_of(days: u64, make: fn () -> DayWeather) -> Vec<Option<DayWeather>> {
+    let v: Vec<Option<DayWeather>> = Vec.new()
+    let d: u64 = 0
+    loop (d: u64 = 0) {
+        if d >= days { break }
+        v.push(.Some(make()))
+        continue(d + 1)
+    }
+    v
+}
+
+test "fnv hash matches the javascript engine" {
+    assert hash_str("2026-12") == 1998506297
+}
+
+test "rand is deterministic and in range" {
+    assert near(rand(3494790341, 1), 0.6262428418267518, 1e-12)
+    assert near(rand(3494790341, 101), 0.9641520560253412, 1e-12)
+    let i: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= 2000 { break }
+        let r = rand(12345, i)
+        assert r >= 0.0 && r < 1.0
+        continue(i + 1)
+    }
+}
+
+fn near(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+test "garden is deterministic per month" {
+    let a = build("2026-12", 20, 52.37, 4.9, month_of(20, nice_day))
+    let b = build("2026-12", 20, 52.37, 4.9, month_of(20, nice_day))
+    assert a.growth_pct == b.growth_pct
+    assert a.cells.len() == b.cells.len()
+    assert a.cells.len() == 60
+    let i: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= 60 { break }
+        assert a.cells[i].growth == b.cells[i].growth
+        continue(i + 1)
+    }
+}
+
+test "real weather drives growth: mild beats cold beats frozen" {
+    let lovely = build("2026-12", 20, 0.0, 0.0, month_of(20, nice_day))
+    let cool = build("2026-12", 20, 0.0, 0.0, month_of(20, cold_day))
+    let frozen = build("2026-12", 20, 0.0, 0.0, month_of(20, frozen_day))
+    assert lovely.growth_pct > cool.growth_pct
+    assert cool.growth_pct > frozen.growth_pct
+    assert frozen.frost_days == 20
+    assert frozen.avg_t == -5.0
+}
+
+test "layout changes with location" {
+    let a = build("2026-12", 15, 52.37, 4.9, month_of(15, nice_day))
+    let b = build("2026-12", 15, 48.85, 2.35, month_of(15, nice_day))
+    let c = build("2026-12", 15, 52.37, 4.9, month_of(15, nice_day))
+    assert hash_str("2026-12|524|49") == hash_str("2026-12|524|49")
+    assert a.cells[0].plant != b.cells[0].plant || a.cells[1].plant != b.cells[1].plant || a.cells[2].plant != b.cells[2].plant
+    assert a.cells[0].plant == c.cells[0].plant
+}
+
+test "missing days count as estimated" {
+    let v: Vec<Option<DayWeather>> = Vec.new()
+    v.push(.Some(nice_day()))
+    v.push(.Some(nice_day()))
+    let g = build("2026-12", 5, 0.0, 0.0, v)
+    assert g.estimated_days == 3
+    assert g.day_of_month == 5
+}

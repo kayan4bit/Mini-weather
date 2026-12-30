@@ -1,0 +1,31 @@
+namespace wx.roast
+
+test "count is the real combinatorial total" {
+    assert count() == 175200
+    assert TOTAL == 175200
+}
+
+test "gen is deterministic and explores the space" {
+    let a = gen(7, true)
+    let b = gen(7, true)
+    assert a.opening == b.opening
+    assert a.middle == b.middle
+    assert a.closing == b.closing
+    assert a.hook == b.hook
+    assert a.opening < 60u64 && a.middle < 73u64 && a.closing < 40u64
+    let hooked: u64 = 0
+    let i: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= 400 { break }
+        let r = gen(i, true)
+        assert r.hook == 999 || r.hook < 3
+        if r.hook != 999u64 { hooked = hooked + 1 }
+        continue(i + 1)
+    }
+    assert hooked > 100 && hooked < 200
+}
+
+test "no condition means no hook" {
+    let r = gen(42, false)
+    assert r.hook == 999
+}
