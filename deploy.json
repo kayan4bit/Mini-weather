@@ -6,7 +6,7 @@
   {
    "name": "freebuff-worker.js",
    "type": "esm",
-   "path": "freebuff-worker.js"
+   "path": "dist/freebuff-worker.js"
   }
  ]
 }
