@@ -192,7 +192,7 @@ test('roast machine: 175,200 templates, deterministic per seed, weaves in the re
 test('WMO codes map to icons and descriptions', () => {
   const k = (c, d = true) => icons.weatherIconKey(c, d); assert.equal(k(0), 'sun'); assert.equal(k(0, false), 'moon'); assert.equal(k(1), 'cloudSun'); assert.equal(k(2, false), 'cloudMoon'); assert.equal(k(3), 'clouds'); assert.equal(k(45), 'fog');
   assert.equal(k(55), 'drizzle'); assert.equal(k(66), 'sleet'); assert.equal(k(63), 'rain'); assert.equal(k(82), 'rain'); assert.equal(k(73), 'snow'); assert.equal(k(86), 'snow'); assert.equal(k(96), 'thunder'); assert.equal(k(42, false), 'cloudMoon');
-  for (const key of new Set([0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99].flatMap(c => [k(c, true), k(c, false)]))) assert.ok(icons.WI[key], `icon body exists for ${key}`);
+  for (const c of [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]) for (const d of [true, false]) { const body = icons.weatherIcon(c, d); assert.ok(body.startsWith('<svg class="wi ') && body.endsWith('</svg>'), `icon body exists for ${c}/${d}`); }
   const svg = icons.weatherIcon(95, true, 'wx-lg'); assert.match(svg, /^<svg class="wi thunder wx-lg"/); assert.match(svg, /aria-hidden="true"/); assert.match(svg, /focusable="false"/);
   assert.equal(icons.weatherDescription(95), 'Thunderstorm'); assert.equal(icons.weatherDescription(1234), 'Unknown');
 });

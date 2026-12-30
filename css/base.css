@@ -333,3 +333,39 @@ table.data th { color: var(--ink-3); font-weight: 600; font-size: 0.75rem; text-
 
 /* ---------- inline UI icons: sane default size everywhere ---------- */
 .ui-ic { width: 1.1em; height: 1.1em; flex: none; display: inline-block; vertical-align: -0.18em; }
+
+/* ---------- 8.0 · soft product redesign ---------- */
+:root { --radius: 16px; --radius-sm: 12px; --radius-xs: 8px; }
+body { background: radial-gradient(120% 90% at 12% -10%, rgba(var(--accent-rgb), 0.12), transparent 55%), radial-gradient(100% 80% at 100% 0%, rgba(139, 92, 246, 0.10), transparent 50%), var(--bg-0); font-feature-settings: 'cv11', 'ss01'; }
+.glass, .widget { background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015)), var(--glass); border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.07); backdrop-filter: blur(var(--blur)) saturate(140%); -webkit-backdrop-filter: blur(var(--blur)) saturate(140%); }
+[data-theme="light"] .glass, [data-theme="light"] .widget { background: linear-gradient(180deg, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0.45)), var(--glass); box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.9); }
+.widget { padding: 18px; gap: 14px; border-radius: var(--radius); }
+.widget:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+.widget__title { font-family: var(--font-display); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: none; color: var(--ink-2); }
+.widget__title svg { width: 16px; height: 16px; }
+.header { background: var(--glass-strong); border-bottom: 1px solid var(--glass-border); backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%); box-shadow: 0 4px 24px rgba(0, 0, 0, 0.22); }
+.brand .logo-mark { filter: drop-shadow(0 2px 8px rgba(var(--accent-rgb), 0.4)); }
+.brand__name { font-family: var(--font-display); letter-spacing: -0.02em; }
+.nav { gap: 4px; padding: 8px 10px; border-radius: 26px; background: var(--glass-strong); border: 1px solid var(--glass-border); box-shadow: var(--shadow); }
+.nav a { min-width: 60px; padding: 9px 12px; border-radius: 18px; gap: 4px; font-family: var(--font-display); font-size: 0.6875rem; font-weight: 600; }
+.nav a.is-active { color: var(--accent-ink); background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 6px 18px rgba(var(--accent-rgb), 0.35); }
+.nav a:hover { background: rgba(var(--accent-rgb), 0.12); }
+.btn { border-radius: 12px; font-family: var(--font-display); letter-spacing: -0.01em; }
+.btn--primary { border-radius: 12px; box-shadow: 0 8px 22px rgba(var(--accent-rgb), 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.2); }
+.icon-btn { border-radius: 12px; }
+.icon-btn:hover { background: rgba(var(--accent-rgb), 0.12); border-color: rgba(var(--accent-rgb), 0.25); }
+.chip { border-radius: 10px; }
+.tile { background: rgba(255, 255, 255, 0.045); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+[data-theme="light"] .tile { background: rgba(255, 255, 255, 0.7); }
+.search__box { border-radius: 14px; height: 42px; background: rgba(255, 255, 255, 0.05); }
+[data-theme="light"] .search__box { background: rgba(255, 255, 255, 0.75); }
+.search__list, .widget__menu, .modal__panel { border-radius: var(--radius); }
+.view__title { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.03em; }
+.hero { border-radius: 20px; background: linear-gradient(160deg, rgba(var(--accent-rgb), 0.10), rgba(255, 255, 255, 0.02) 45%), var(--glass); }
+.hero__temp { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.06em; }
+.day { border-radius: 10px; }
+.day:hover { background: rgba(var(--accent-rgb), 0.08); }
+.widget__more { padding: 4px 10px; border-radius: 9px; background: rgba(var(--accent-rgb), 0.10); font-weight: 600; }
+.widget__more:hover { background: rgba(var(--accent-rgb), 0.18); text-decoration: none; }
+::selection { background: rgba(var(--accent-rgb), 0.35); color: inherit; }
+.icon-btn svg, .widget__tools svg { stroke-linecap: round; stroke-linejoin: round; }

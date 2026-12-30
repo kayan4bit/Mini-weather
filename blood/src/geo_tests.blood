@@ -1,0 +1,39 @@
+namespace wx.geo
+
+test "search places normalise: duplicate admin goes, bad rows drop" {
+    let raw = "[{\"name\":\"Paris\",\"admin1\":\"Ile-de-France\",\"country\":\"France\",\"country_code\":\"FR\",\"latitude\":48.85341,\"longitude\":2.3488,\"timezone\":\"Europe/Paris\",\"population\":2138551},{\"name\":\"Tokyo\",\"admin1\":\"tokyo\",\"country\":\"Japan\",\"country_code\":\"JP\",\"latitude\":35.68,\"longitude\":139.69,\"timezone\":\"Asia/Tokyo\",\"population\":14000000},{\"name\":\"Nowhere\",\"admin1\":\"\",\"country\":\"\",\"country_code\":\"\",\"latitude\":1.0e15,\"longitude\":0,\"timezone\":\"\",\"population\":0}]"
+    let out = search_from_json(raw)
+    assert out.contains("\"name\":\"Paris\"")
+    assert out.contains("\"label\":\"Paris, Ile-de-France, France\"")
+    assert out.contains("\"id\":\"48.85,2.35\"")
+    assert out.contains("\"label\":\"Tokyo, Japan\"")
+    assert !out.contains("Nowhere")
+}
+
+test "single place: missing name, bad number, strings" {
+    let p = place_from_json("{\"name\":\"\",\"admin1\":\"\",\"country\":\"\",\"country_code\":\"\",\"latitude\":10,\"longitude\":10,\"timezone\":\"\",\"population\":0}")
+    assert p.contains("\"name\":\"Unknown place\"")
+    assert place_from_json("{\"name\":\"x\",\"admin1\":\"\",\"country\":\"\",\"country_code\":\"\",\"latitude\":1.0e15,\"longitude\":1,\"timezone\":\"\",\"population\":0}") == ""
+    assert place_from_json("not json") == ""
+}
+
+test "reverse geocode shortens long country names" {
+    let raw = "{\"city\":\"London\",\"locality\":\"\",\"principal_subdivision\":\"England\",\"country_name\":\"United Kingdom of Great Britain and Northern Ireland\",\"country_code\":\"GB\",\"latitude\":51.5,\"longitude\":-0.12}"
+    let out = reverse_from_json(raw)
+    assert out.contains("\"country\":\"United Kingdom\"")
+    assert out.contains("\"label\":\"London, England, United Kingdom\"")
+    assert reverse_from_json("{\"city\":\"\",\"locality\":\"\",\"principal_subdivision\":\"\",\"country_name\":\"\",\"country_code\":\"\",\"latitude\":0,\"longitude\":0}") == ""
+}
+
+test "short country keeps short names" {
+    assert short_country("Netherlands") == "Netherlands"
+    assert short_country("Russian Federation") == "Russia"
+    assert short_country("") == ""
+}
+
+test "ip locate normalises and rejects failures" {
+    let raw = "{\"success\":true,\"city\":\"Amsterdam\",\"reg\":\"North Holland\",\"country\":\"Netherlands\",\"country_code\":\"NL\",\"latitude\":52.37,\"longitude\":4.9}"
+    let out = ip_from_json(raw)
+    assert out.contains("\"label\":\"Amsterdam, North Holland, Netherlands\"")
+    assert ip_from_json("{\"success\":false,\"city\":\"\",\"reg\":\"\",\"country\":\"\",\"country_code\":\"\",\"latitude\":0,\"longitude\":0}") == ""
+}

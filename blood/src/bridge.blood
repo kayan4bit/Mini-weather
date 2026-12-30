@@ -85,7 +85,7 @@ pub fn wx_insights(inp: [u8], mut out: [u8]) -> i32 {
     let today = b.daily[0]
     let o = wx.insights.outfit(b.current.feels, b.current.wind, today.precip_prob, b.current.code, today.uv_max, b.current.is_day)
     let adv = wx.insights.advisories(b, 0.0)
-    let rain = wx.insights.rain_timing(b, 0)
+    let rain = wx.insights.rain_timing(b, wx.insights.upcoming_from(b))
     let walk = wx.insights.hour_score(b.current.feels, today.precip_prob, today.precip_mm, b.current.wind, b.current.code, today.uv_max, b.current.is_day, 0)
     let adv_parts: Vec<str> = Vec.new()
     loop (k: u64 = 0) {
@@ -535,3 +535,133 @@ pub fn wx_hour_score(temp: f64, precip_prob: f64, precip_mm: f64, wind: f64, cod
 
 // "2026-12-31T08:31" or "08:31" → "08:31" (time part only; "" when empty)
 fn time_only(s: str) -> str { if s.len() >= 16 { s[11..16].clone() } else { s.clone() } }
+
+// ————————— web components: formatting, weather icons, assistant intent —————————
+
+@export("wx_temp_value")
+pub fn wx_temp_value(c: f64, fahrenheit: f64) -> f64 { if fahrenheit != 0.0 { wx.units.c_to_f(c) } else { c } }
+
+@export("wx_temp_str")
+pub fn wx_temp_str(c: f64, fahrenheit: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.fmt.temp_str(c, fahrenheit != 0.0)) }
+
+@export("wx_temp_u_str")
+pub fn wx_temp_u_str(c: f64, fahrenheit: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.fmt.temp_u_str(c, fahrenheit != 0.0)) }
+
+@export("wx_temp_range_str")
+pub fn wx_temp_range_str(lo: f64, hi: f64, fahrenheit: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.fmt.temp_range_str(lo, hi, fahrenheit != 0.0)) }
+
+@export("wx_wind_parts")
+pub fn wx_wind_parts(kmh: f64, unit: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.fmt.wind_parts_json(kmh, unit.round().to_u64())) }
+
+@export("wx_precip_parts")
+pub fn wx_precip_parts(mm: f64, inch: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.fmt.precip_parts_json(mm, inch != 0.0)) }
+
+@export("wx_pressure_parts")
+pub fn wx_pressure_parts(hpa: f64, inhg: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.fmt.pressure_parts_json(hpa, inhg != 0.0)) }
+
+@export("wx_compass")
+pub fn wx_compass(deg: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.fmt.compass_label(deg)) }
+
+@export("wx_time12to24")
+pub fn wx_time12to24(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    write_out(mut out, wx.fmt.time12to24(text))
+}
+
+@export("wx_clock12")
+pub fn wx_clock12(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    write_out(mut out, wx.fmt.clock_str(text, true))
+}
+
+@export("wx_clock24")
+pub fn wx_clock24(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    write_out(mut out, wx.fmt.clock_str(text, false))
+}
+
+@export("wx_loc_wall")
+pub fn wx_loc_wall(offset_sec: f64, ms: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.fmt.loc_wall(offset_sec, ms)) }
+
+@export("wx_loc_minutes")
+pub fn wx_loc_minutes(offset_sec: f64, ms: f64) -> f64 { wx.fmt.loc_minutes(offset_sec, ms).to_f64() }
+
+@derive(std.Json)
+struct DatePair { a: str, b: str }
+
+@export("wx_day_diff")
+pub fn wx_day_diff(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<DatePair>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    write_out(mut out, "${wx.fmt.day_diff(q.a, q.b)}")
+}
+
+@export("wx_wind_chill")
+pub fn wx_wind_chill(t: f64, wind_kmh: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.fmt.wind_chill_json(t, wind_kmh)) }
+
+@export("wx_heat_index")
+pub fn wx_heat_index(t: f64, rh: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.fmt.heat_index_json(t, rh)) }
+
+@export("wx_feels_causes")
+pub fn wx_feels_causes(temp: f64, feels: f64, wind_kmh: f64, rh: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.fmt.feels_causes_json(temp, feels, wind_kmh, rh)) }
+
+@derive(std.Json)
+struct SunQuery { lat: f64, lon: f64, date: str, off: f64 }
+
+@export("wx_sun_times")
+pub fn wx_sun_times(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<SunQuery>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    write_out(mut out, wx.fmt.sun_times_json(q.lat, q.lon, q.date, q.off))
+}
+
+@derive(std.Json)
+struct IconQuery { c: u64, d: u64, cls: str }
+
+@export("wx_icon_key")
+pub fn wx_icon_key(code: f64, is_day: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.icon.key(code.round().to_u64(), is_day != 0.0)) }
+
+@export("wx_icon_svg")
+pub fn wx_icon_svg(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<IconQuery>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    write_out(mut out, wx.icon.svg(q.c, q.d != 0, q.cls))
+}
+
+@export("wx_icon_desc")
+pub fn wx_icon_desc(code: f64, mut out: [u8]) -> i32 { write_out(mut out, wx.icon.desc(code.round().to_u64())) }
+
+@export("wx_intent")
+pub fn wx_intent(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    write_out(mut out, wx.assistant.intent(text))
+}
+@export("wx_geo_place")
+pub fn wx_geo_place(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    write_out(mut out, wx.geo.place_from_json(text))
+}
+
+@export("wx_geo_search")
+pub fn wx_geo_search(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    write_out(mut out, wx.geo.search_from_json(text))
+}
+
+@export("wx_geo_reverse")
+pub fn wx_geo_reverse(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    write_out(mut out, wx.geo.reverse_from_json(text))
+}
+
+@export("wx_geo_ip")
+pub fn wx_geo_ip(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    write_out(mut out, wx.geo.ip_from_json(text))
+}
+
+@export("wx_geo_short")
+pub fn wx_geo_short(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    write_out(mut out, wx.geo.short_country(text))
+}

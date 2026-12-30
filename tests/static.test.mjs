@@ -32,7 +32,7 @@ test('every relative import in the module graph resolves to a real file', () => 
 });
 test('index.html references only files that exist, and every CSS/JS file is referenced', () => {
   const html = TEXT['index.html'];
-  const refs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((p) => !/^(https?:|data:|mailto:)/.test(p));
+  const refs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((p) => !/^(https?:|data:|mailto:|#)/.test(p));
   for (const r of refs) assert.ok(existsSync(rel(r)), `index.html references ${r}`);
   const local = refs.filter((r) => /\.(css|js)$/.test(r));
   for (const f of [...APP_JS, ...walk('css')]) if (!f.endsWith('i18n-dict.js')) assert.ok(local.includes(f) || APP_JS.some((j) => TEXT[j].includes(`'./${path.basename(f)}'`) || TEXT[j].includes(`'../${path.basename(f)}'`) || TEXT[j].includes(`/${path.basename(f)}'`)), `${f} is unreachable`);
@@ -132,9 +132,10 @@ test('the UI distinguishes observations, model output, fallbacks, estimates and 
   assert.match(TEXT['js/data/providers.js'], /stale: true, offline: true, errors/, 'stale cache is labelled');
   assert.match(TEXT['js/views/garden.js'], /estimatedDays > 0/, 'estimated garden days are disclosed');
 });
-test('WMO code → text table covers every code the providers can emit', () => {
-  const src = TEXT['js/icons.js'];
-  for (const c of [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]) assert.ok(new RegExp(`\\b${c}: '`).test(src), `code ${c}`);
+test('WMO code → text table covers every code the providers can emit (Blood component)', () => {
+  const src = TEXT['blood/src/icons.blood'];
+  for (const c of [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]) assert.ok(new RegExp(`^\\s*${c} => `, 'm').test(src), `code ${c}`);
+  assert.match(TEXT['js/icons.js'], /iconSvgBlood/, 'weather icons render in the Blood engine');
 });
 
 /* ---------------- 5. PWA ---------------- */
@@ -157,7 +158,7 @@ test('static accessibility contract in the shell', () => {
   assert.match(html, /<html lang="en"/); assert.match(html, /class="skip" href="#main"/); assert.match(html, /<nav class="nav" aria-label="Primary"/); assert.match(html, /role="status" aria-live="polite"/);
   assert.match(html, /id="consent" role="dialog" aria-labelledby="consent-title" aria-describedby="consent-text"/);
   for (const m of html.matchAll(/<button\b[^>]*>/g)) assert.match(m[0], /type="/, `button without type: ${m[0]}`);
-  for (const m of html.matchAll(/<input\b[^>]*>/g)) assert.match(m[0], /type="");
+  for (const m of html.matchAll(/<input\b[^>]*>/g)) assert.match(m[0], /type="[^"]*"/);
   for (const m of html.matchAll(/<a\s([^>]*?)>([\s\S]*?)<\/a>/g)) { const attrs = m[1], text = m[2].replace(/<[^>]+>/g, '').trim(); assert.ok(/aria-label="[^"]+"/.test(attrs) || text.length > 0, `link "${(attrs.match(/href="([^"]*)"/) || [])[1]}" has an accessible name`); }
   for (const m of html.matchAll(/<canvas\b[^>]*>/g)) assert.match(m[0], /aria-label=|aria-hidden="true"/, 'canvas has a label or is hidden from assistive tech');
   const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]); assert.equal(new Set(ids).size, ids.length, 'ids are unique');

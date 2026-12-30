@@ -18,6 +18,10 @@ const storage = await import('../js/core/storage.js');
 const fmt = await import('../js/core/format.js');
 const i18n = await import('../js/core/i18n.js');
 const slippy = await import('../js/ui/slippy.js');
+// formatting, feels-like and astronomy now run in the Blood engine
+const blood = await import('../js/blood.js');
+blood.engineBytes(readFileSync(new URL('../blood/wx.wasm', import.meta.url)));
+await blood.engine();
 
 test('settings: schema coerces invalid values and rejects unknown keys', () => {
   settings.set('tempUnit', 'K'); assert.equal(settings.get('tempUnit'), 'C', 'invalid enum falls back to default');

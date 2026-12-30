@@ -1,0 +1,23 @@
+namespace wx.icon
+
+test "codes map to icon keys, descriptions and SVG" {
+    assert key(0, true) == "sun"
+    assert key(0, false) == "moon"
+    assert key(1, true) == "cloudSun"
+    assert key(2, false) == "cloudMoon"
+    assert key(3, true) == "clouds"
+    assert key(45, true) == "fog"
+    assert key(55, true) == "drizzle"
+    assert key(66, true) == "sleet"
+    assert key(63, true) == "rain"
+    assert key(73, true) == "snow"
+    assert key(96, true) == "thunder"
+    assert key(42, false) == "cloudMoon"
+    assert desc(95) == "Thunderstorm"
+    assert desc(1234) == "Unknown"
+    let s = svg(95, true, "wx-lg")
+    assert s.starts_with("<svg class=\"wi thunder wx-lg\"")
+    assert s.contains("aria-hidden=\"true\"")
+    assert s.contains("focusable=\"false\"")
+    assert svg(0, true, "").contains("wi-sun-rays")
+}

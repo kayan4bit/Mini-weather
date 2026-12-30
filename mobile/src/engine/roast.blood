@@ -1,0 +1,39 @@
+namespace wx.roast
+
+// The Roast Machine engine — deterministic fragment selection.
+// 60 openings x 73 middles x 40 closers = 175,200 combinations, plus an
+// optional hook that weaves the real current sky into the burn.
+// The text tables themselves live in the UI layer with the other strings;
+// this module IS the logic: which fragments, in which order, for a given seed.
+
+@derive(Copy)
+pub struct Roast {
+    pub opening: u64,   // 0..59
+    pub middle: u64,     // 0..72
+    pub closing: u64,    // 0..39
+    pub hook: u64,       // 0..2 (weave in the real condition) or 999 (none)
+}
+
+pub const TOTAL: u64 = 175200
+
+pub fn count() -> u64 { 60 * 73 * 40 }
+
+// mulberry32, the same PRNG the JavaScript machine used.
+fn next(a: u64) -> u64 {
+    let t = a.wrapping_add(0x6d2b79f5)
+    let x = t ^ (t >> 15)
+    x = x.wrapping_mul(1 | t)
+    x = x ^ (x.wrapping_add(x.wrapping_mul(x >> 7).wrapping_mul(61 | x)))
+    x ^ (x >> 14)
+}
+
+// Deterministic per seed. `has_condition` weaves the real sky into ~35% of burns.
+pub fn gen(seed: u64, has_condition: bool) -> Roast {
+    let s0 = seed % 4294967296
+    let a = next(s0)
+    let b = next(a)
+    let c = next(b)
+    let d = next(c)
+    let hook = if has_condition && d % 100 < 35 { d % 3 } else { 999 }
+    Roast { opening: a % 60, middle: b % 73, closing: c % 40, hook: hook }
+}

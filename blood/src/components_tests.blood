@@ -1,0 +1,53 @@
+namespace wx.fmt
+
+test "units format like the reference" {
+    assert temp_str(0.0, true) == "32°"
+    assert temp_str(21.4, false) == "21°"
+    assert temp_u_str(21.4, true) == "71°F"
+    assert temp_range_str(3.2, 8.7, false) == "3° / 9°"
+    assert wind_parts_json(36.0, 2) == "{\"value\":\"10.0\",\"unit\":\"m/s\"}"
+    assert wind_parts_json(100.0, 1) == "{\"value\":62,\"unit\":\"mph\"}"
+    assert precip_parts_json(25.4, true) == "{\"value\":\"1.00\",\"unit\":\"in\"}"
+    assert precip_parts_json(0.0, false) == "{\"value\":\"0.0\",\"unit\":\"mm\"}"
+    assert pressure_parts_json(1013.25, true) == "{\"value\":\"29.92\",\"unit\":\"inHg\"}"
+    assert pressure_parts_json(1013.25, false) == "{\"value\":1013,\"unit\":\"hPa\"}"
+    assert compass_label(0.0) == "N"
+    assert compass_label(90.0) == "E"
+    assert compass_label(225.0) == "SW"
+    assert compass_label(359.0) == "N"
+}
+
+test "time parsing and clock formatting" {
+    assert time12to24("12:30 AM") == "00:30"
+    assert time12to24("12:30 PM") == "12:30"
+    assert time12to24("06:05 pm") == "18:05"
+    assert time12to24("nope") == ""
+    assert clock_str("00:05", true) == "12:05 AM"
+    assert clock_str("18:30", true) == "6:30 PM"
+    assert clock_str("9:05", false) == "09:05"
+    assert loc_wall(3600.0, 1798673400000.0) == "2026-12-31T00:30"
+    assert day_diff("2026-01-02", "2026-01-01") == 1
+}
+
+test "feels-like science only fires in its valid range" {
+    assert wind_chill_json(15.0, 30.0) == "null"
+    assert wind_chill_json(-10.0, 40.0) == "-20.8"
+    assert heat_index_json(20.0, 90.0) == "null"
+    assert heat_index_json(34.0, 80.0) == "52.2"
+    let c = feels_causes_json(-5.0, -12.0, 40.0, 60.0)
+    assert c.contains("\"type\":\"wind\"")
+    assert feels_causes_json(20.0, 20.0, 10.0, 50.0) == "[]"
+}
+
+test "astronomy helpers match almanac values" {
+    let s = subsolar_json(1798718400000.0)
+    assert s.contains("\"lat\":-23")
+    let w = sun_times_json(52.37, 4.9, "2026-12-30", 3600.0)
+    assert w.contains("16:35")
+    let summer = sun_times_json(52.37, 4.9, "2026-06-21", 7200.0)
+    assert summer.contains("05:18") && summer.contains("22:06")
+    assert sun_times_json(69.65, 18.96, "2026-12-30", 3600.0) == "{\"polar\":\"night\"}"
+    assert sun_times_json(69.65, 18.96, "2026-06-21", 7200.0) == "{\"polar\":\"day\"}"
+    let m = moon_json(1767441600000.0)
+    assert m.contains("\"nameIdx\":4")
+}

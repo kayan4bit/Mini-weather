@@ -10,7 +10,7 @@
  * sent THERE — clearly disclosed in the UI before anything is transmitted.
  */
 import { feelsLikeExplanation, outfitAdvice, rainTiming, hourScore, bestDays, THUNDER, SNOWY, WET } from '../blood.js';
-import { uvBand } from '../blood.js';
+import { uvBand, intentBlood } from '../blood.js';
 
 export const QUICK_ACTIONS = ['now', 'tomorrow', 'rain', 'outfit', 'week', 'alerts', 'uv', 'wind'];
 
@@ -33,13 +33,8 @@ const INTENT_WORDS = [
     ['now', /\b(now|today|current|right now|outside|temperature|temp|weather)\b/i],
 ];
 
-export function detectIntent(q) {
-    const s = String(q || '').toLowerCase();
-    if (/^(hi|hello|hey|yo)\b/.test(s)) return 'greet';
-    if (/\b(help|what can you|how do)\b/.test(s)) return 'help';
-    for (const [intent, re] of INTENT_WORDS) if (re.test(s)) return intent;
-    return 'now';
-}
+/** Intent detection runs in Blood (blood/src/assistant.blood). */
+export function detectIntent(q) { return intentBlood(q); }
 
 const r = (v) => (v == null ? null : Math.round(v));
 const hhmm = (iso) => (iso ? iso.slice(11, 16) : null);

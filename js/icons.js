@@ -7,154 +7,18 @@
 'use strict';
 
 /* ============================================================
-   WEATHER ICONS (64×64 composed scenes)
+   WEATHER ICONS — rendered in Blood (blood/src/icons.blood)
    ============================================================ */
+import { iconKeyBlood, iconSvgBlood, weatherDesc } from './blood.js';
 
-export const WI = {
-  sun: `<g class="wi-sun-glyph">
-    <g class="wi-sun-rays">
-      ${[...Array(12)].map((_, i) => {
-        const a = (i * 30) * Math.PI / 180;
-        const x1 = 32 + Math.cos(a) * 21, y1 = 32 + Math.sin(a) * 21;
-        const x2 = 32 + Math.cos(a) * 27, y2 = 32 + Math.sin(a) * 27;
-        return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" />`;
-      }).join('')}
-    </g>
-    <circle class="wi-sun-core" cx="32" cy="32" r="13" />
-  </g>`,
+/** WMO weather code → icon key (Blood). */
+export function weatherIconKey(code, isDay = true) { return iconKeyBlood(code, isDay); }
 
-  moon: `<g class="wi-moon-glyph">
-    <circle class="wi-moon-halo" cx="34" cy="30" r="16" />
-    <path class="wi-moon-crescent" d="M42 16a17 17 0 1 0 6 26 14 14 0 1 1-6-26z" />
-    <circle class="wi-moon-crater" cx="30" cy="30" r="2.4" />
-    <circle class="wi-moon-crater" cx="36" cy="38" r="1.7" />
-    <circle class="wi-moon-crater" cx="27" cy="38" r="1.2" />
-  </g>`,
+/** Render a weather icon as an inline SVG string (Blood). */
+export function weatherIcon(code, isDay = true, cls = '') { return iconSvgBlood(code, isDay, cls); }
 
-  cloud: `<path class="wi-cloud-glyph" d="M20 42a9 9 0 0 1 .8-18 13 13 0 0 1 24.4-3.2A9.5 9.5 0 0 1 46 42z" />`,
-
-  cloudSun: `<g>
-    <g class="wi-cloudsun-star"><circle class="wi-sun-core" cx="24" cy="22" r="8" />
-    ${[...Array(8)].map((_, i) => {
-      const a = (i * 45) * Math.PI / 180;
-      const x1 = 24 + Math.cos(a) * 11, y1 = 22 + Math.sin(a) * 11;
-      const x2 = 24 + Math.cos(a) * 15, y2 = 22 + Math.sin(a) * 15;
-      return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" />`;
-    }).join('')}</g>
-    <path class="wi-cloud-glyph" d="M26 48a8 8 0 0 1 .7-16 11.5 11.5 0 0 1 21.6-2.8A8.4 8.4 0 0 1 49 48z" />
-  </g>`,
-
-  cloudMoon: `<g>
-    <path class="wi-moon-crescent wi-cloudmoon-star" d="M30 12a11 11 0 1 0 4 17 9 9 0 1 1-4-17z" />
-    <path class="wi-cloud-glyph" d="M26 50a8 8 0 0 1 .7-16 11.5 11.5 0 0 1 21.6-2.8A8.4 8.4 0 0 1 49 50z" />
-  </g>`,
-
-  clouds: `<g>
-    <path class="wi-cloud-glyph wi-cloud-back" d="M16 34a7 7 0 0 1 .6-13.8A10 10 0 0 1 35 17a7.4 7.4 0 0 1 .5 17z" />
-    <path class="wi-cloud-glyph wi-cloud-front" d="M24 48a9 9 0 0 1 .8-17.6 13 13 0 0 1 24.2-3.2A9.4 9.4 0 0 1 50 48z" />
-  </g>`,
-
-  fog: `<g>
-    <path class="wi-cloud-glyph" d="M20 36a8 8 0 0 1 .7-16 11.5 11.5 0 0 1 21.6-2.8A8.4 8.4 0 0 1 46 36z" />
-    <g class="wi-fog-lines">
-      <line x1="18" y1="44" x2="50" y2="44" />
-      <line x1="22" y1="50" x2="46" y2="50" />
-      <line x1="18" y1="56" x2="50" y2="56" />
-    </g>
-  </g>`,
-
-  drizzle: `<g>
-    <path class="wi-cloud-glyph" d="M20 38a8 8 0 0 1 .7-16 11.5 11.5 0 0 1 21.6-2.8A8.4 8.4 0 0 1 46 38z" />
-    <g class="wi-drops">
-      <line class="wi-drop d1" x1="26" y1="42" x2="24" y2="50" />
-      <line class="wi-drop d2" x1="34" y1="42" x2="32" y2="52" />
-      <line class="wi-drop d3" x1="42" y1="42" x2="40" y2="49" />
-    </g>
-  </g>`,
-
-  rain: `<g>
-    <path class="wi-cloud-glyph" d="M20 38a8 8 0 0 1 .7-16 11.5 11.5 0 0 1 21.6-2.8A8.4 8.4 0 0 1 46 38z" />
-    <g class="wi-drops">
-      <line class="wi-drop d1" x1="25" y1="42" x2="22" y2="56" />
-      <line class="wi-drop d2" x1="33" y1="42" x2="30" y2="58" />
-      <line class="wi-drop d3" x1="41" y1="42" x2="38" y2="54" />
-      <line class="wi-drop d4" x1="29" y1="42" x2="27" y2="52" />
-      <line class="wi-drop d5" x1="37" y1="42" x2="35" y2="52" />
-    </g>
-  </g>`,
-
-  sleet: `<g>
-    <path class="wi-cloud-glyph" d="M20 38a8 8 0 0 1 .7-16 11.5 11.5 0 0 1 21.6-2.8A8.4 8.4 0 0 1 46 38z" />
-    <g class="wi-drops">
-      <line class="wi-drop d1" x1="24" y1="42" x2="21" y2="55" />
-      <line class="wi-drop d3" x1="40" y1="42" x2="37" y2="53" />
-    </g>
-    <g class="wi-flakes">
-      <circle class="wi-flake f1" cx="31" cy="48" r="1.8" />
-      <circle class="wi-flake f2" cx="33" cy="54" r="1.4" />
-      <circle class="wi-flake f3" cx="30" cy="58" r="1.1" />
-    </g>
-  </g>`,
-
-  snow: `<g>
-    <path class="wi-cloud-glyph" d="M20 38a8 8 0 0 1 .7-16 11.5 11.5 0 0 1 21.6-2.8A8.4 8.4 0 0 1 46 38z" />
-    <g class="wi-flakes">
-      <circle class="wi-flake f1" cx="25" cy="46" r="2" />
-      <circle class="wi-flake f2" cx="33" cy="49" r="2.6" />
-      <circle class="wi-flake f3" cx="41" cy="46" r="2" />
-      <circle class="wi-flake f4" cx="29" cy="56" r="1.6" />
-      <circle class="wi-flake f5" cx="38" cy="57" r="2.2" />
-      <circle class="wi-flake f6" cx="33" cy="61" r="1.3" />
-    </g>
-  </g>`,
-
-  thunder: `<g>
-    <path class="wi-cloud-glyph wi-cloud-dark" d="M20 36a8 8 0 0 1 .7-16 11.5 11.5 0 0 1 21.6-2.8A8.4 8.4 0 0 1 46 36z" />
-    <path class="wi-bolt" d="M33 38l-7 12h6l-4 12 13-16h-7l5-8z" />
-    <g class="wi-drops">
-      <line class="wi-drop d1" x1="23" y1="42" x2="21" y2="50" />
-      <line class="wi-drop d3" x1="43" y1="42" x2="41" y2="50" />
-    </g>
-  </g>`,
-};
-
-/** WMO weather code → icon key. */
-export function weatherIconKey(code, isDay = true) {
-  const c = Number(code) || 0;
-  if (c === 0) return isDay ? 'sun' : 'moon';
-  if (c === 1 || c === 2) return isDay ? 'cloudSun' : 'cloudMoon';
-  if (c === 3) return 'clouds';
-  if (c === 45 || c === 48) return 'fog';
-  if (c === 56 || c === 57 || c === 66 || c === 67) return 'sleet';
-  if (c >= 51 && c <= 55) return 'drizzle';
-  if (c >= 61 && c <= 65) return 'rain';
-  if (c >= 71 && c <= 77) return 'snow';
-  if (c >= 80 && c <= 82) return 'rain';
-  if (c === 85 || c === 86) return 'snow';
-  if (c >= 95) return 'thunder';
-  return isDay ? 'cloudSun' : 'cloudMoon';
-}
-
-/** Render a weather icon as an inline SVG string. */
-export function weatherIcon(code, isDay = true, cls = '') {
-  const key = weatherIconKey(code, isDay);
-  return `<svg class="wi ${key}${cls ? ' ' + cls : ''}" viewBox="0 0 64 64" role="img" aria-hidden="true" focusable="false">${WI[key]}</svg>`;
-}
-
-/** WMO weather code → short description. */
-export function weatherDescription(code) {
-  const c = Number(code) || 0;
-  const map = {
-    0: 'Clear sky', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast',
-    45: 'Fog', 48: 'Rime fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle',
-    56: 'Freezing drizzle', 57: 'Freezing drizzle', 61: 'Light rain', 63: 'Rain',
-    65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain', 71: 'Light snow',
-    73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Light showers',
-    81: 'Showers', 82: 'Violent showers', 85: 'Snow showers', 86: 'Heavy snow showers',
-    95: 'Thunderstorm', 96: 'Thunderstorm · hail', 99: 'Severe thunderstorm · hail',
-  };
-  return map[c] || 'Unknown';
-}
+/** WMO weather code → short description (Blood). */
+export function weatherDescription(code) { return weatherDesc(code); }
 
 /* ============================================================
    UI ICONS (24×24 stroke glyphs, lucide-style)

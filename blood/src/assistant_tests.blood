@@ -1,0 +1,27 @@
+namespace wx.assistant
+
+test "intent detection matches the reference cases" {
+    assert intent("any alerts?") == "alerts"
+    assert intent("is it going to rain now") == "rain"
+    assert intent("showers later?") == "rain"
+    assert intent("windy today?") == "wind"
+    assert intent("my plants") == "garden"
+    assert intent("this weekend") == "week"
+    assert intent("Will it rain tomorrow?") == "rain"
+    assert intent("What should I wear today?") == "outfit"
+    assert intent("uv index?") == "uv"
+    assert intent("how windy is it") == "wind"
+    assert intent("air quality") == "aqi"
+    assert intent("when is sunrise") == "sun"
+    assert intent("why does it feel colder") == "feel"
+    assert intent("compare paris and rome") == "compare"
+    assert intent("show radar") == "radar"
+    assert intent("how is my garden") == "garden"
+    assert intent("tmr") == "tomorrow"
+    assert intent("10-day forecast") == "week"
+    assert intent("best day for a run") == "best"
+    assert intent("what is the weather") == "now"
+    assert intent("hello") == "greet"
+    assert intent("what can you do") == "help"
+    assert intent("xyzzy") == "now"
+}

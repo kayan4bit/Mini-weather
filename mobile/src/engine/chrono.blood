@@ -1,0 +1,172 @@
+namespace wx.chrono
+
+// Civil date/time helpers (proleptic Gregorian, days-from-civil per Hinnant).
+// All ISO strings are "YYYY-MM-DDTHH:MM" (local) or "YYYY-MM-DDTHH:MM:SSZ"
+// (UTC); NWS intervals add "/PnDTnH" suffixes, wttr.in uses 12-hour clocks.
+
+@derive(Copy)
+pub struct Ymd { pub y: i64, pub m: i64, pub d: i64 }
+
+// days since 1970-01-01 from a civil date
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let yy = y - (if m <= 2 { 1 } else { 0 })
+    let era = (if yy >= 0 { yy } else { yy - 399 }) / 400
+    let yoe = yy - era * 400
+    let mp = (m + 9) % 12
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+// civil date from days since 1970-01-01
+pub fn civil_from_days(z0: i64) -> Ymd {
+    let z = z0 + 719468
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let yy = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    Ymd { y: if m <= 2 { yy + 1 } else { yy }, m: m, d: d }
+}
+
+// Parse the ASCII digits in s[from..to) as an integer.
+pub fn num_of(s: str, from: u64, to: u64) -> i64 {
+    let v: i64 = 0
+    loop (i: u64 = from) {
+        if i >= to || i >= s.len() { break }
+        let c = s.byte(i)
+        if c >= 48 && c <= 57 { v = v * 10 + (c - 48).to_i64() }
+        continue(i + 1)
+    }
+    v
+}
+
+// Zero-padded 2-digit and 4-digit formatting.
+pub fn two(v: i64) -> str { if v < 10 { "0${v}" } else { "${v}" } }
+pub fn four(v: i64) -> str {
+    if v < 0 { let n: str = "-"; n.push(four(-v)); n } else {
+        if v < 10 { "000${v}" } else { if v < 100 { "00${v}" } else { if v < 1000 { "0${v}" } else { "${v}" } } }
+    }
+}
+
+/// Left-pad a numeric-looking string to 4 chars with zeros.
+pub fn pad4(s: str) -> str {
+    let r: str = ""
+    loop (i: u64 = 0) {
+        if i >= 4 - s.len() { break }
+        r.push("0")
+        continue(i + 1)
+    }
+    r.push(s)
+    r
+}
+
+/// "YYYY-MM-DDTHH:MM[:SS][Z|±HH:MM]" → unix ms (0.0 on malformed input).
+pub fn parse_iso_ms(s: str) -> f64 {
+    if s.len() < 16 { return 0.0 }
+    let y = num_of(s, 0, 4)
+    let mo = num_of(s, 5, 7)
+    let d = num_of(s, 8, 10)
+    let h = num_of(s, 11, 13)
+    let mi = num_of(s, 14, 16)
+    let sec: i64 = 0
+    if s.len() >= 19 && s.byte(16) == 58 { sec = num_of(s, 17, 19) }
+    // trailing zone: Z, +HH:MM, -HH:MM, +HHMM or nothing
+    let off: i64 = 0
+    let n = s.len()
+    if n >= 20 {
+        let zn = s.byte(n - 1)
+        if zn == 90 { off = 0 } else {
+            let sign = s.byte(n - 6)
+            if sign == 43 || sign == 45 {
+                let oh = num_of(s, n - 5, n - 3)
+                let om = num_of(s, n - 2, n)
+                if sign == 43 { off = oh * 3600 + om * 60 } else { off = -(oh * 3600 + om * 60) }
+            }
+        }
+    }
+    let days = days_from_civil(y, mo, d)
+    let total = days * 86400 + h * 3600 + mi * 60 + sec - off
+    total.to_f64() * 1000.0
+}
+
+/// Unix ms → local wall-clock "YYYY-MM-DDTHH:MM" for a UTC offset in seconds.
+pub fn local_iso(ms: f64, off_sec: i64) -> str {
+    let total = (ms / 1000.0).floor().to_i64() + off_sec
+    let days = floor_div(total, 86400)
+    let secs = total - days * 86400
+    let ymd = civil_from_days(days)
+    let h = secs / 3600
+    let mi = (secs - h * 3600) / 60
+    "${four(ymd.y)}-${two(ymd.m)}-${two(ymd.d)}T${two(h)}:${two(mi)}"
+}
+
+/// "YYYY-MM-DDTHH:MM…" → the date part "YYYY-MM-DD".
+pub fn date_of(t: str) -> str { if t.len() >= 10 { t[0..10] } else { "" } }
+
+/// "YYYY-MM-DDTHH:MM…" → minutes since midnight.
+pub fn minute_of(t: str) -> i64 {
+    if t.len() < 16 { return -1 }
+    num_of(t, 11, 13) * 60 + num_of(t, 14, 16)
+}
+
+/// "YYYY-MM-DDTHH:MM" → "HH:MM" (or "" when short).
+pub fn hhmm_of(t: str) -> str { if t.len() >= 16 { t[11..16] } else { "" } }
+
+/// "07:12 AM"/"9:20 PM" → minutes since midnight (-1 when unparseable).
+pub fn parse_12h(s: str) -> i64 {
+    let parts = s.split(":")
+    if parts.len() < 2 { return -1 }
+    let h = num_of(parts[0], 0, parts[0].len())
+    let rest = parts[1]
+    let m = num_of(rest, 0, 2)
+    let pm = s.contains("PM") || s.contains("pm")
+    let am = s.contains("AM") || s.contains("am")
+    let hh = h % 12
+    if pm { hh = hh + 12 }
+    if !pm && !am { return -1 }
+    hh * 60 + m
+}
+
+/// wttr.in hourly time "0"/"300"/"1500" → minutes since midnight.
+pub fn parse_wttr_time(s: str) -> i64 {
+    let t = pad4(s)
+    num_of(t, 0, 2) * 60 + num_of(t, 2, 4)
+}
+
+/// ISO-8601 duration "PT30M", "PT4H", "P1DT2H" → seconds.
+pub fn parse_duration(s: str) -> i64 {
+    let total: i64 = 0
+    let num: i64 = 0
+    let in_time = false
+    loop (i: u64 = 0) {
+        if i >= s.len() { break }
+        let c = s.byte(i)
+        let digit = c >= 48 && c <= 57
+        if digit { num = num * 10 + (c - 48).to_i64() }
+        if c == 84 { in_time = true }
+        if c == 68 && !in_time { total = total + num * 86400; num = 0 }
+        if c == 72 { total = total + num * 3600; num = 0 }
+        if c == 77 { total = total + num * 60; num = 0 }
+        if c == 83 { total = total + num; num = 0 }
+        if !digit { num = 0 }
+        continue(i + 1)
+    }
+    total
+}
+
+/// "YYYY-MM-DD HH:MM PM" (wttr localObsDateTime) → local "YYYY-MM-DDTHH:MM".
+pub fn parse_wttr_local(s: str) -> str {
+    let sp = match (try s.find(" ")) { .Ok(v) => v, .Err(_) => return "" }
+    if sp < 10 || sp + 1 >= s.len() { return "" }
+    let mins = parse_12h(s[sp + 1..s.len()])
+    if mins < 0 { return "" }
+    let date = s[0..10]
+    "${date}T${two(mins / 60)}:${two(mins % 60)}"
+}
+
+// floor division for i64 (used by day split)
+pub fn floor_div(a: i64, b: i64) -> i64 { let q = a / b; if a % b != 0 && (a < 0) != (b < 0) { q - 1 } else { q } }

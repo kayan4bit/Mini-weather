@@ -98,6 +98,7 @@ pub struct Advisory {
 
 pub fn advisories(b: wx.providers.Bundle, aqi_us: f64) -> Vec<Advisory> {
     let out: Vec<Advisory> = Vec.new()
+    if b.daily.len() == 0 { return out }
     let today = b.daily[0]
     let cur = b.current
     if wx.wmo.is_thunder(cur.code) || today.code >= 95 {

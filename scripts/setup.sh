@@ -73,7 +73,7 @@ fetch "$MIRROR/tests/fixtures/forecast.json" tests/fixtures/forecast.json cde283
 fetch "$MIRROR/tests/fixtures/geocode-search.json" tests/fixtures/geocode-search.json 0f5b0943fd652bf0b9df44ea5c5a7817cd5cc2cd175504310eb498d863d22be2
 fetch "$MIRROR/tests/fixtures/grid.json" tests/fixtures/grid.json 5b96bec7b959d84155583224fa24e7928b475d9834dd505fbe628f4724a6bf7f
 fetch "$MIRROR/tests/fixtures/met-oslo.json" tests/fixtures/met-oslo.json 9f456717f0edadf59ecd55c71fbdfd1e68fb361142aeede70c35025518604d4c
-fetch "$MIRROR/tests/fixtures/multi-current.json" tests/fixtures/multi-current.json c21ea40d5b2d803bbb6171498f0650592e32363b75cd7de646b99f84f989b2ccb
+fetch "$MIRROR/tests/fixtures/multi-current.json" tests/fixtures/multi-current.json c21ea40d5b2d803bbb6171498f0650592e32363b7563de646b99f84f989b2ccb
 fetch "$MIRROR/tests/fixtures/nws-alerts-sample.json" tests/fixtures/nws-alerts-sample.json 291e3b29797cf0223e39976cb98cd506a60109aaf5b4507e4d84072246c05e6f
 fetch "$MIRROR/tests/fixtures/nws-grid-nyc.json" tests/fixtures/nws-grid-nyc.json 77d3c8f3882915a0c1e92ebf6f867c6d2288437b6244c89bb19fbb95d8e0d42c
 fetch "$MIRROR/tests/fixtures/nws-point-alerts.json" tests/fixtures/nws-point-alerts.json e8ec08f6d87b23729bae92aa292783aa8ceaf8cc38e49f477084d253e93b37c6

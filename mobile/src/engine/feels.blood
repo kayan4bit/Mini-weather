@@ -1,0 +1,56 @@
+namespace wx.feels
+
+// Feels-like science: wind chill (Canada JAG/TI-2003), heat index (Rothfusz,
+// NWS), and the causes that explain a feels-like gap. Apparent temperature
+// above 27°C and below 10°C follows the meteorological conventions.
+
+pub struct Feels { pub feels: f64, pub causes: Vec<Cause> }
+
+@derive(Copy)
+pub struct Cause { pub kind: u8, pub delta: f64 }   // 1 = wind, 2 = humidity
+
+// Wind chill is only defined for air at or below 10°C and wind above 4.8 km/h.
+pub fn wind_chill(t_c: f64, wind_kmh: f64) -> f64 {
+    if t_c > 10.0 || wind_kmh <= 4.8 { return t_c }
+    let v = std.f64.pow(wind_kmh, 0.16)
+    13.12 + 0.6215 * t_c - 11.37 * v + 0.3965 * t_c * v
+}
+
+// Heat index is only defined for air at or above 27°C (and meaningful humidity).
+pub fn heat_index(t_c: f64, rh_pct: f64) -> f64 {
+    if t_c < 27.0 { return t_c }
+    let t = t_c * 1.8 + 32.0
+    let r = rh_pct.clamp(0.0, 100.0)
+    let hi_f = -42.379 + 2.04901523 * t + 10.14333127 * r - 0.22475541 * t * r
+        - 0.00683783 * t * t - 0.05481717 * r * r + 0.00122874 * t * t * r
+        + 0.00085282 * t * r * r - 0.00000199 * t * t * r * r
+    if r < 13.0 && t >= 80.0 && t <= 112.0 {
+        // NWS dry-bulb adjustment
+        let adj = ((13.0 - r) / 4.0) * std.f64.sqrt((17.0 - std.f64.abs(t - 95.0)) / 17.0)
+        return (hi_f - adj - 32.0) / 1.8
+    }
+    if r > 85.0 && t >= 80.0 && t <= 87.0 {
+        // NWS humid adjustment
+        let adj = ((r - 85.0) / 10.0) * ((87.0 - t) / 5.0)
+        return (hi_f + adj - 32.0) / 1.8
+    }
+    (hi_f - 32.0) / 1.8
+}
+
+// The feels-like temperature with the physical causes of any gap.
+pub fn feels_like(t_c: f64, wind_kmh: f64, humidity_pct: f64) -> Feels {
+    let causes: Vec<Cause> = Vec.new()
+    let wc = wind_chill(t_c, wind_kmh)
+    if t_c - wc > 0.8 {
+        causes.push(Cause { kind: 1, delta: round1(t_c - wc) })
+    }
+    let hi = heat_index(t_c, humidity_pct)
+    if hi - t_c > 0.8 {
+        causes.push(Cause { kind: 2, delta: round1(hi - t_c) })
+    }
+    let feels = if t_c - wc > 0.8 { wc } else { if hi - t_c > 0.8 { hi } else { t_c } }
+    Feels { feels: round1(feels), causes: causes }
+}
+
+pub fn round1(x: f64) -> f64 { (x * 10.0).round() / 10.0 }
+pub fn round2(x: f64) -> f64 { (x * 100.0).round() / 100.0 }
