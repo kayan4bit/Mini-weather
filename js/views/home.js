@@ -12,7 +12,7 @@ import { fmtTemp, fmtTempU, fmtTempRange, fmtWind, fmtClock, compassLabel, preci
 import { HourlyChart, RangeBars, sparkline } from '../ui/charts.js';
 import { renderWidgets, restoreMenu } from '../ui/widgets.js';
 import { statTile, alertBanner, uvGaugeHtml, uvAdvice, aqiHtml, compassHtml, feelsLikeHtml, sourceMatrixHtml, skeleton, providerCredit } from '../ui/components.js';
-import { outfitAdvice, activityWindows, rainTiming, dailyBriefing, bestDays, feelsLikeExplanation } from '../blood.js';
+import { outfitAdvice, activityWindows, rainTiming, dailyBriefing, bestDays, feelsLikeExplanation, labBlood } from '../blood.js';
 import * as fav from '../favorites.js';
 import { fetchMultiCurrent } from '../data/openmeteo.js';
 import { bindClock, loadPlace } from '../app.js';
@@ -110,6 +110,7 @@ function renderGrid() {
         { id: 'hourly', title: t('w.hourly', 'Hourly forecast'), icon: 'clock', span: 'span-12', render: (body) => renderHourly(body, w, nowMin) },
         { id: 'daily', title: t('w.daily', '10-day forecast'), icon: 'calendar', span: 'span-7', more: { href: '#/forecast', label: t('daily.all', '16 days & calendar') }, render: (body) => renderDaily(body, w) },
         { id: 'insights', title: t('w.insights', 'Smart briefing'), icon: 'sparkles', span: 'span-5', render: (body) => renderInsights(body, w, nowMin) },
+        { id: 'lab', title: t('w.lab', 'Weather lab · Blood'), icon: 'thermo', span: 'span-12', render: (body) => renderLab(body, w) },
         { id: 'air', title: t('w.air', 'Air quality'), icon: 'leaf', span: 'span-4', render: (body) => { body.innerHTML = aqiHtml(state.airQuality); } },
         { id: 'uv', title: t('w.uv', 'UV index'), icon: 'sun', span: 'span-4', render: (body) => { const uv = w.daily[0].uvMax ?? w.current.uv; body.innerHTML = uvGaugeHtml(uv) + uvAdvice(uv); } },
         { id: 'sources', title: t('w.sources', 'Data sources'), icon: 'satellite', span: 'span-7', render: (body) => { body.innerHTML = sourceMatrixHtml(state.sources, state.spread, state.primaryId, state.errors); } },
@@ -176,6 +177,36 @@ function renderInsights(body, w, nowMin) {
 }
 function advisoryTitle(kind) { return t(`adv.${kind}.title`, kind); }
 
+function renderLab(body, w) {
+    const c = w.current, d = w.daily[0] || {};
+    let L;
+    try {
+        L = labBlood({
+            t: c.temp ?? 15, rh: c.humidity ?? 50, wind: c.wind ?? 0, pop: d.precipProb ?? 0,
+            uv: d.uvMax ?? c.uv ?? 0, cloud: c.cloud ?? 0, vis: c.visibility ?? 10,
+            delta: pressureTrend(w), code: c.code ?? 0, is_day: c.isDay ? 1 : 0,
+        });
+    } catch { body.innerHTML = `<p class="dim">${esc(t('lab.fail', 'The Blood lab engine is not ready.'))}</p>`; return; }
+    const rows = [
+        [t('lab.comfort', 'Comfort'), `Dew point <b>${L.dew}°</b> · wet bulb ${L.wet}° · humidex <b>${L.humidex}</b> (${esc(L.hband)})`],
+        [t('lab.wind', 'Wind'), `${esc(L.bname)} · force <b>${L.bft}</b> · ${esc(L.sector)}`],
+        [t('lab.uv', 'UV'), `${esc(L.uvband)} · burn in <b>${L.burn} min</b> · ${esc(L.uvadvice)}`],
+        [t('lab.pressure', 'Pressure'), `${esc(L.ptrend)} · ${esc(L.phint)}`],
+        [t('lab.water', 'Hydration'), `<b>${L.water} ml</b> per hour`],
+        [t('lab.run', 'Running'), `${esc(L.runlabel)} (${L.run}/100)`],
+        [t('lab.cycle', 'Cycling'), `${L.cycle}/100`],
+        [t('lab.star', 'Stargazing'), `${esc(L.starch)} (${L.star}/100)`],
+        [t('lab.laundry', 'Laundry'), `${esc(L.drylabel)} · dry in ~${L.dry} h`],
+        [t('lab.sleep', 'Sleep'), esc(L.sleep)],
+        [t('lab.pollen', 'Pollen'), `${esc(L.pollenlabel)} (risk ${L.pollen}/5)`],
+        [t('lab.paint', 'Painting'), `dry in ~${L.painth} h`],
+        [t('lab.fish', 'Fishing'), `${L.fish}/100`],
+        [t('lab.mood', 'Mood'), esc(L.mood)],
+        [t('lab.humidity', 'Humidity dots'), `<span class="lab-dots">${esc(L.dots)}</span> ${Math.round(c.humidity ?? 0)}%`],
+    ];
+    body.innerHTML = `<div class="lab-grid">${rows.map(([k, v]) => `<div class="lab-row"><span class="lab-row__k">${esc(k)}</span><span class="lab-row__v">${v}</span></div>`).join('')}</div>`;
+}
+
 function renderMiniGlobe(body) {
     body.innerHTML = `<div class="mini-globe" data-mini-globe><div class="mini-globe__hint dim">${esc(t('globe.loading', 'Loading 3D engine…'))}</div><div class="mini-globe__chip chip chip--accent">${ui('layers')} <span>${esc(layerName(settings.get('globeLayer')))}</span></div></div>`;
     const box = $('[data-mini-globe]', body);
@@ -228,13 +259,8 @@ function sunTile(w) {
     const d = w.daily[0];
     if (!d?.sunrise || !d.sunset) return d?.polar ? statTile({ icon: 'sun', label: t('sun.polar', d.polar === 'day' ? 'Midnight sun' : 'Polar night'), value: '', sub: '' }) : '';
     const sr = d.sunrise.slice(11), ss = d.sunset.slice(11);
-    const nowM = locMinutesNow(w.utcOffsetSeconds || 0), srM = toMin(sr), ssM = toMin(ss);
-    const f = Math.max(0, Math.min(1, (nowM - srM) / Math.max(1, ssM - srM)));
-    const angle = Math.PI * (1 - f);
-    const cx = 50 + 44 * Math.cos(angle), cy = 48 - 40 * Math.sin(angle);
     const moon = moonPhase();
     return `<div class="tile tile--sun">${ui('sunrise')}<div class="tile__body"><div class="tile__value num">${fmtClock(sr)} <span class="dim">·</span> ${fmtClock(ss)}</div><div class="tile__label">${esc(t('sun.riseSet', 'Sunrise · Sunset'))}</div>
-      <svg class="sunarc" viewBox="0 0 100 54" aria-hidden="true"><path d="M6 48 A44 40 0 0 1 94 48" class="sunarc__path"/><path d="M6 48 A44 40 0 0 1 ${cx.toFixed(1)} ${cy.toFixed(1)}" class="sunarc__done"/><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.2" class="sunarc__sun"/></svg>
       <div class="tile__sub dim">${esc(t('sun.daylight', 'Daylight {h}', { h: fmtDur(d.daylightSec) }))} · ${esc(moon.name)} ${Math.round(moon.illum * 100)}%</div></div></div>`;
 }
 const toMin = (s) => +s.slice(0, 2) * 60 + +s.slice(3);

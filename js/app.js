@@ -1,9 +1,9 @@
 /**
- * app.js — BloodyWeather boot: applies preferences, wires the living sky, the
- * header, the router, location loading, consent, notifications and the
+ * app.js — BloodyWeather boot: applies preferences, wires the header, the
+ * router, location loading, consent, notifications, UI sound effects and the
  * service worker. Views are lazy-loaded modules (see core/router.js).
  */
-import Sky from './sky.js';
+import { sfx } from './audio/sfx.js';
 import { settings } from './core/settings.js';
 import { state, setState, bus } from './core/store.js';
 import { $, $$, esc, toast, prefersReducedMotion } from './core/dom.js';
@@ -21,7 +21,7 @@ import { evaluate as evaluateNotifications } from './ui/notify.js';
 
 const de = document.documentElement;
 const mqLight = window.matchMedia('(prefers-color-scheme: light)');
-let sky, header, refreshTimer = null, loadSeq = 0;
+let header, refreshTimer = null, loadSeq = 0;
 const lazy = {};
 
 /* ---------------- preferences → DOM ---------------- */
@@ -30,7 +30,6 @@ function applyTheme() {
     const light = isLight();
     de.setAttribute('data-theme', light ? 'light' : 'dark');
     $$('meta[name="theme-color"]').forEach(m => m.setAttribute('media', m.content.toLowerCase() === '#f7f0ee' ? '(prefers-color-scheme: light)' : '(prefers-color-scheme: dark)'));
-    sky?.setPalette(light ? 'light' : 'dark');
 }
 function autoEco() {
     const nav = navigator;
@@ -40,7 +39,6 @@ function applyPower() {
     const mode = settings.get('powerMode');
     const eco = mode === 'eco' || (mode === 'auto' && autoEco());
     de.setAttribute('data-motion', eco ? 'off' : 'on');
-    sky?.setActive(!eco);
     if (state.power !== (eco ? 'eco' : 'full')) setState({ power: eco ? 'eco' : 'full' });
 }
 function applyContrast() { de.setAttribute('data-contrast', settings.get('highContrast') ? 'high' : 'normal'); } // "normal" = explicit user choice, overrides the OS prefers-contrast hint
@@ -63,6 +61,8 @@ settings.onChange('*', (k) => {
         case 'powerMode': applyPower(); break;
         case 'locale': setLocale(detectLocale()); break;
         case 'refreshMinutes': scheduleRefresh(); break;
+        case 'uiSfx': sfx.setEnabled(settings.get('uiSfx')); break;
+        case 'soundVolume': sfx.setVolume(settings.get('soundVolume')); break;
         default: break;
     }
     bus.emit('pref', k);
@@ -79,8 +79,6 @@ export async function loadPlace(place, { force = false } = {}) {
             loading: false, error: null, weather: r.weather, airQuality: r.air, history: r.history, officialAlerts: r.officialAlerts, advisories: r.advisories,
             sources: r.sources, spread: r.spread, primaryId: r.primaryId, stale: !!r.stale, offline: !!r.offline, errors: r.errors || [], fetchedAt: r.fetchedAt,
         });
-        const c = r.weather.current;
-        sky.setScene(c.code, c.isDay, c.wind, c.windDir);
         updateTitle(r.weather);
         evaluateNotifications(r, place.label || place.name);
         if (r.stale) toast(t('load.stale', 'Could not refresh — showing saved data'));
@@ -88,7 +86,6 @@ export async function loadPlace(place, { force = false } = {}) {
     } catch (e) {
         if (my !== loadSeq) return;
         setState({ loading: false, error: e.message === 'ALL_SOURCES_DOWN' ? 'down' : 'error', errors: e.errors || [], stale: !!state.weather });
-        if (!state.weather) sky.setDefault();
     }
 }
 function updateTitle(w) {
@@ -180,10 +177,11 @@ function initKeys(headerApi) {
 async function boot() {
     setLocale(detectLocale());
     await engine(); // load the Blood engine before any synchronous formatting/icon call
-    sky = Sky;
-    sky.init($('#sky-canvas'), $('.sky__grad--a'), $('.sky__grad--b'));
-    sky.setDefault();
     applyAll();
+    // Interface sound effects are on by default; every click and key plays a soft synthesized blip.
+    sfx.setVolume(settings.get('soundVolume'));
+    sfx.setEnabled(settings.get('uiSfx'));
+    sfx.install();
 
     header = initHeader({ onPlace: (p) => loadPlace(p), onLocate: locate, onOpenAssistant: openAssistant, onOpenSettings: () => openSettings(), onOpenAlerts: openAlerts });
     initKeys(header);

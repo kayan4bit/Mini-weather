@@ -3,12 +3,12 @@
 @font-face { font-family: 'Space Grotesk'; font-style: normal; font-weight: 400 700; font-display: swap; src: url('../assets/fonts/SpaceGrotesk-latin.woff2') format('woff2'); }
 
 :root {
-  --bg-0: #000000; --bg-1: #050505; --bg-2: #0c0c0c; --bg-3: #151515;
+  --bg-0: #000000; --bg-1: #000000; --bg-2: #070707; --bg-3: #101010;
   --ink-1: #f5f5f2; --ink-2: #b8b8b3; --ink-3: #7a7a76; --ink-inverse: #000000;
-  --dot: rgba(255, 255, 255, 0.09);
-  --line: rgba(255, 255, 255, 0.14); --line-strong: rgba(255, 255, 255, 0.34);
-  --glass: rgba(10, 10, 10, 0.72); --glass-strong: rgba(4, 4, 4, 0.94);
-  --glass-border: rgba(255, 255, 255, 0.18); --glass-highlight: rgba(255, 255, 255, 0.08);
+  --dot: rgba(255, 255, 255, 0.16);
+  --line: rgba(255, 255, 255, 0.18); --line-strong: rgba(255, 255, 255, 0.42);
+  --glass: #000000; --glass-strong: #000000;
+  --glass-border: rgba(255, 255, 255, 0.22); --glass-highlight: rgba(255, 255, 255, 0.08);
   --blur: 0px;
   --accent: #d71921; --accent-2: #ff3b30; --accent-3: #ff6b61; --accent-rgb: 215, 25, 33; --accent-ink: #ffffff;
   --ok: #f5f5f2; --warn: #ffb000; --sev: #d71921; --info: #f5f5f2;

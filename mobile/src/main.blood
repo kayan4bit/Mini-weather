@@ -44,6 +44,7 @@ pub struct State {
     place_err: str = ""
     air: str = ""
     aqi: i64 = -1
+    air_tried: bool = false
 }
 
 @derive(Eq, std.Json)
@@ -75,17 +76,18 @@ struct AirOut { current: AirCur }
 struct AirCur { us_aqi: f64 }
 
 const BG: native.Color = native.rgb(0x000000)
-const CARD: native.Color = native.rgb(0x0B0B0B)
-const CARD2: native.Color = native.rgb(0x1F1F1F)
+const CARD: native.Color = native.rgb(0x000000)
+const CARD2: native.Color = native.rgb(0x141414)
+const LINE: native.Color = native.rgb(0x3A3A3A)
 const BLOOD: native.Color = native.rgb(0xD71921)
 const ROSE: native.Color = native.rgb(0xFF3B30)
 const TEXT: native.Color = native.rgb(0xF5F5F2)
 const DIM: native.Color = native.rgb(0x8A8A86)
 const AMBER: native.Color = native.rgb(0xFFB000)
 
-const BTN: native.Style = native.Style { padding_y: 16.0, radius: 16.0, background: BLOOD, color: native.WHITE, font_size: 17.0, weight: .Semibold, press_scale: 0.97 }
-const BTN2: native.Style = native.Style { padding_y: 14.0, padding_x: 16.0, radius: 14.0, background: CARD2, color: TEXT, font_size: 15.0, weight: .Semibold, press_scale: 0.97 }
-const CARD_STYLE: native.Style = native.Style { background: CARD, radius: 20.0, padding: 18.0, gap: 8.0, border_width: 1.0, border_color: CARD2 }
+const BTN: native.Style = native.Style { padding_y: 16.0, radius: 2.0, background: BLOOD, color: native.WHITE, font_size: 17.0, weight: .Semibold, press_scale: 0.97 }
+const BTN2: native.Style = native.Style { padding_y: 14.0, padding_x: 16.0, radius: 2.0, background: CARD2, color: TEXT, font_size: 15.0, weight: .Semibold, press_scale: 0.97 }
+const CARD_STYLE: native.Style = native.Style { background: CARD, radius: 2.0, padding: 18.0, gap: 8.0, border_width: 1.0, border_color: LINE }
 
 // ————————— helpers —————————
 
@@ -215,6 +217,9 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                     s.lat = fix.latitude
                     s.lon = fix.longitude
                     s.place = "Your location (${wx.fmt.fixed(s.lat, 2)}, ${wx.fmt.fixed(s.lon, 2)})"
+                    s.aqi = -1
+                    s.air = ""
+                    s.air_tried = false
                     s.stage = "fetching"
                     s.error = ""
                     s.notice = ""
@@ -248,8 +253,6 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                         s.wind = cur.wind.round().to_i64()
                         s.humidity = cur.humidity.round().to_i64()
                         s.precip = cur.precip_mm
-                        s.aqi = -1
-                        s.air = ""
                         s.updated = wx.chrono.hhmm_of(cur.time).clone()
                         s.today = wx.chrono.date_of(cur.time).clone()
                         let now_s = cur.time.clone()
@@ -288,7 +291,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                         }
 
                         s.alerts = []
-                        let adv = wx.insights.derive_advisories(b, 0.0)
+                        let aqi_arg = if s.aqi >= 0 { s.aqi.to_f64() } else { 0.0 }
+                        let adv = wx.insights.derive_advisories(b, aqi_arg)
                         loop (k: u64 = 0) {
                             if k >= adv.len() { break }
                             let a = adv[k]
@@ -373,6 +377,9 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                 s.lat = p.lat
                 s.lon = p.lon
                 s.place = p.label.clone()
+                s.aqi = -1
+                s.air = ""
+                s.air_tried = false
                 s.results = []
                 s.place_q = ""
                 s.stage = "fetching"
@@ -381,6 +388,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             }
         }
         .Air(ok, body) => {
+            s.air_tried = true
             if ok {
                 let a = std.json.decode<AirOut>(body) catch { _ => AirOut { current: AirCur { us_aqi: -1.0 } } }
                 s.aqi = a.current.us_aqi.round().to_i64()
@@ -391,10 +399,26 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                     else { if s.aqi <= 200 { s.air = "Unhealthy" }
                     else { if s.aqi <= 300 { s.air = "Very unhealthy" }
                     else { s.air = "Hazardous" } } } } }
+                    if s.aqi >= 101 {
+                        let sev = if s.aqi >= 201 { "Severe" } else { "Warning" }
+                        let detail = "US AQI ${s.aqi} · ${s.air}. Limit time outdoors. Forecast advisory, not an official warning."
+                        s.alerts.push(AlertRow { title: "${sev}: Poor air quality", detail: detail, severe: s.aqi >= 201 })
+                        if s.aqi >= 201 && s.alerts_on {
+                            let tag = "|${s.today}-aqi|"
+                            if !s.sent.contains(tag) {
+                                s.sent.push(tag)
+                                let key = "wx-${s.today}-aqi"
+                                cmds.call("notifications", "schedule", "[\"${key}\",\"Severe: Poor air quality\",\"Forecast advisory from BloodyWeather. Not an official warning.\",2]")
+                            }
+                        }
+                    }
                 } else {
                     s.aqi = -1
                     s.air = ""
                 }
+            } else {
+                s.aqi = -1
+                s.air = ""
             }
         }
         .NotifyPerm(ok) => {
@@ -413,9 +437,10 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
 
 fn draw_welcome(mut v: native.View<Msg>) {
     v.col("welcome", native.Style { flex: 1.0, padding: 24.0, gap: 18.0, justify: .Center }) { v =>
-        v.text("brand", "BloodyWeather", native.Style { font_size: 36.0, weight: .Bold, color: ROSE })
+        v.text("brand", "BloodyWeather", native.Style { font_size: 34.0, weight: .Bold, color: TEXT, letter_spacing: 2.0 })
+        v.text("dots", "● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ●", native.Style { font_size: 9.0, color: ROSE, letter_spacing: 1.0 })
         v.text("tag", "Live weather for where you are. Written in Blood.", native.Style { font_size: 18.0, color: TEXT })
-        v.col("privacy", native.Style { background: CARD, radius: 18.0, padding: 16.0, gap: 6.0 }) { v =>
+        v.col("privacy", native.Style { background: CARD, radius: 2.0, padding: 16.0, gap: 6.0 }) { v =>
             v.text("p1", "Private by default", native.Style { font_size: 15.0, weight: .Semibold, color: TEXT })
             v.text("p2", "No account. No cookies. No analytics. Your coordinates go only to Open-Meteo to fetch the forecast.", native.Style { font_size: 14.0, color: DIM })
             v.text("p3", "Location is requested first. Alerts are optional local notifications on this device.", native.Style { font_size: 14.0, color: DIM })
@@ -446,8 +471,8 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
         v.col("content", native.Style { padding: 18.0, gap: 14.0, padding_bottom: 56.0 }) { v =>
             // ——— current conditions
             v.row("searchbox", native.Style { gap: 8.0, align: .Center }) { v =>
-                v.field("q", s.place_q, native.Field { placeholder: "Search a city" }, native.Style { flex: 1.0, background: CARD, radius: 14.0, padding_x: 12.0, padding_y: 11.0, color: TEXT, font_size: 15.0 }, .Query)
-                v.button("go", "Find", .Search, native.Style { padding_y: 12.0, padding_x: 14.0, radius: 14.0, background: CARD2, color: TEXT, font_size: 14.0, weight: .Semibold, press_scale: 0.97 })
+                v.field("q", s.place_q, native.Field { placeholder: "Search a city" }, native.Style { flex: 1.0, background: CARD, radius: 2.0, padding_x: 12.0, padding_y: 11.0, color: TEXT, font_size: 15.0 }, .Query)
+                v.button("go", "Find", .Search, native.Style { padding_y: 12.0, padding_x: 14.0, radius: 2.0, background: CARD2, color: TEXT, font_size: 14.0, weight: .Semibold, press_scale: 0.97 })
             }
             if s.looking {
                 v.row("looking", native.Style { gap: 8.0, align: .Center }) { v =>
@@ -459,22 +484,23 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
                 v.text("placeerr", s.place_err, native.Style { font_size: 13.0, color: AMBER })
             }
             if s.results.len() > 0 {
-                v.col("results", native.Style { background: CARD, radius: 16.0, padding: 10.0, gap: 4.0 }) { v =>
+                v.col("results", native.Style { background: CARD, radius: 2.0, padding: 10.0, gap: 4.0 }) { v =>
                     let ri: u64 = 0
                     while ri < s.results.len() && ri < 5 {
-                        v.button("r${ri}", s.results[ri].label, .Pick(ri), native.Style { padding_y: 10.0, padding_x: 10.0, radius: 10.0, background: CARD2, color: TEXT, font_size: 14.0, press_scale: 0.98 })
+                        v.button("r${ri}", s.results[ri].label, .Pick(ri), native.Style { padding_y: 10.0, padding_x: 10.0, radius: 2.0, background: CARD2, color: TEXT, font_size: 14.0, press_scale: 0.98 })
                         ri = ri + 1
                     }
                 }
             }
-            v.col("hero", native.Style { background: CARD, radius: 22.0, padding: 20.0, gap: 6.0, border_width: 1.0, border_color: CARD2 }) { v =>
+            v.col("hero", native.Style { background: CARD, radius: 2.0, padding: 20.0, gap: 6.0, border_width: 1.0, border_color: LINE }) { v =>
+                let hum = if s.humidity > 0 { s.humidity } else { 50 }
                 v.row("top", native.Style { justify: .Between, align: .Center }) { v =>
                     v.text("place", s.place, native.Style { font_size: 15.0, weight: .Semibold, color: TEXT })
                     v.text("cond", wx.icon.desc(s.code), native.Style { font_size: 13.0, color: ROSE })
                 }
                 v.text("temp", "${s.temp}°", native.Style { font_size: 84.0, weight: .Bold, color: TEXT, tabular: true })
-                v.text("feels", "Feels ${s.feels}°  ·  Dew ${wx.dew.dew_point(s.temp.to_f64(), s.humidity.to_f64()).round().to_i64()}°  ·  ${wx.beaufort.text(s.wind.to_f64())}", native.Style { font_size: 13.0, color: DIM })
-                v.text("dots", "Humidity ${wx.dot.pct(s.humidity.to_f64(), 10)}  ·  Rain ${wx.fmt.fixed(s.precip, 1)} mm", native.Style { font_size: 13.0, color: DIM })
+                v.text("feels", "Feels ${s.feels}°  ·  Dew ${wx.dew.dew_point(s.temp.to_f64(), hum.to_f64()).round().to_i64()}°  ·  ${wx.beaufort.text(s.wind.to_f64())}", native.Style { font_size: 13.0, color: DIM })
+                v.text("dots", "Humidity ${wx.dot.pct(hum.to_f64(), 10)}  ·  Rain ${wx.fmt.fixed(s.precip, 1)} mm", native.Style { font_size: 13.0, color: DIM })
                 v.text("mood", wx.mood.label(s.code, s.temp.to_f64(), s.is_day), native.Style { font_size: 13.0, color: TEXT })
                 v.text("updated", "Updated ${s.updated} local time · Source: Open-Meteo (CC-BY 4.0)", native.Style { font_size: 12.0, color: DIM })
                 if s.aqi >= 0 {
@@ -496,7 +522,7 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
                 v.button("refresh", "Refresh", .Refresh, BTN2)
                 v.button("locate", "Locate me", .Locate, BTN2)
             }
-            v.button("alertsbtn", if s.alerts_on { "Alerts on · tap to turn off" } else { "Enable severe alerts" }, .EnableAlerts, native.Style { padding_y: 14.0, padding_x: 16.0, radius: 14.0, background: if s.alerts_on { CARD2 } else { BLOOD }, color: if s.alerts_on { ROSE } else { native.WHITE }, font_size: 15.0, weight: .Semibold, press_scale: 0.97 })
+            v.button("alertsbtn", if s.alerts_on { "Alerts on · tap to turn off" } else { "Enable severe alerts" }, .EnableAlerts, native.Style { padding_y: 14.0, padding_x: 16.0, radius: 2.0, background: if s.alerts_on { CARD2 } else { BLOOD }, color: if s.alerts_on { ROSE } else { native.WHITE }, font_size: 15.0, weight: .Semibold, press_scale: 0.97 })
             if s.notice.len() > 0 {
                 v.text("notice", s.notice, native.Style { font_size: 13.0, color: AMBER })
             }
@@ -507,7 +533,7 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
                     let n: u64 = 0
                     let shown: u64 = 0
                     while n < s.alerts.len() && shown < 4 {
-                        v.col("a${n}", native.Style { background: CARD, radius: 16.0, padding: 14.0, gap: 4.0, border_width: 1.0, border_color: if s.alerts[n].severe { BLOOD } else { CARD2 } }) { v =>
+                        v.col("a${n}", native.Style { background: CARD, radius: 2.0, padding: 14.0, gap: 4.0, border_width: 1.0, border_color: if s.alerts[n].severe { BLOOD } else { CARD2 } }) { v =>
                             v.text("t", s.alerts[n].title, native.Style { font_size: 15.0, weight: .Semibold, color: if s.alerts[n].severe { ROSE } else { AMBER } })
                             v.text("d", s.alerts[n].detail, native.Style { font_size: 14.0, color: TEXT })
                             v.text("w", "Forecast advisory · not an official warning", native.Style { font_size: 11.0, color: DIM })
@@ -520,7 +546,7 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
 
             // ——— next hours
             if s.hours.len() > 0 {
-                v.col("hourly", native.Style { background: CARD, radius: 18.0, padding: 16.0, gap: 4.0 }) { v =>
+                v.col("hourly", native.Style { background: CARD, radius: 2.0, padding: 16.0, gap: 4.0 }) { v =>
                     v.text("h", "Next hours", native.Style { font_size: 15.0, weight: .Semibold, color: TEXT })
                     let i: u64 = 0
                     let hn: u64 = 0
@@ -538,7 +564,7 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
 
             // ——— 7 days
             if s.days.len() > 0 {
-                v.col("daily", native.Style { background: CARD, radius: 18.0, padding: 16.0, gap: 4.0 }) { v =>
+                v.col("daily", native.Style { background: CARD, radius: 2.0, padding: 16.0, gap: 4.0 }) { v =>
                     v.text("d", "Next 7 days", native.Style { font_size: 15.0, weight: .Semibold, color: TEXT })
                     let j: u64 = 0
                     while j < s.days.len() {
@@ -571,7 +597,7 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
     }
     if s.stage == "ready" {
         v.every("poll", 600000.0, .Refresh)
-        if s.aqi < 0 {
+        if s.aqi < 0 && !s.air_tried {
             v.fetch("air", native.Request { url: "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${s.lat}&longitude=${s.lon}&current=us_aqi&timezone=auto" }) { move r => .Air(r.ok, r.body.clone()) }
         }
     }
@@ -584,9 +610,9 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
 
     v.col("app", native.Style { flex: 1.0, background: BG, padding_top: v.env.top, padding_bottom: v.env.bottom }) { v =>
         v.row("header", native.Style { padding_x: 18.0, padding_y: 12.0, align: .Center, justify: .Between }) { v =>
-            v.text("title", "BloodyWeather", native.Style { font_size: 22.0, weight: .Bold, color: TEXT, letter_spacing: 2.0 })
+            v.text("title", "BloodyWeather", native.Style { font_size: 20.0, weight: .Bold, color: TEXT, letter_spacing: 2.0 })
             if s.stage == "ready" || s.stage == "fetching" {
-                v.text("live", "● LIVE · OPEN DATA", native.Style { font_size: 11.0, weight: .Semibold, color: ROSE, letter_spacing: 1.2 })
+                v.text("live", "● LIVE", native.Style { font_size: 11.0, weight: .Semibold, color: ROSE, letter_spacing: 1.2 })
             }
         }
         if s.stage == "welcome" {

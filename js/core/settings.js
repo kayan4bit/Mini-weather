@@ -42,7 +42,7 @@ export const SCHEMA = {
     /* sound */
     soundscapes:     { def: false, type: 'bool' },
     soundVolume:     { def: 0.5, type: 'float', min: 0, max: 1 },
-    uiSfx:           { def: false, type: 'bool' },
+    uiSfx:           { def: true, type: 'bool' },
     /* dashboard */
     widgetOrder:     { def: null, type: 'any' },               // null = default order
     hiddenWidgets:   { def: [], type: 'stringList' },

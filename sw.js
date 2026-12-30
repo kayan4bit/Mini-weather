@@ -13,7 +13,7 @@
  * All paths resolve against the registration scope, so the app works from any
  * sub-path (GitHub Pages, Cloudflare, a custom domain, …).
  */
-const CACHE = 'bloodyweather-v10-0-0';
+const CACHE = 'bloodyweather-v11-0-0';
 const SCOPE = new URL('./', self.registration.scope);
 const r = (p) => new URL(p, SCOPE).href;
 
@@ -22,7 +22,7 @@ const SHELL = [
     'css/tokens.css', 'css/base.css', 'css/views.css', 'css/globe.css', 'css/icons.css',
     'js/core/settings.js', 'js/core/storage.js', 'js/core/store.js', 'js/core/dom.js', 'js/core/i18n.js', 'js/core/format.js',
     'js/core/router.js', 'js/core/assistant.js', 'js/core/legal.js',
-    'js/icons.js', 'js/sky.js', 'js/favorites.js', 'js/ui/header.js', 'js/ui/notify.js', 'js/blood.js',
+    'js/icons.js', 'js/favorites.js', 'js/ui/header.js', 'js/ui/notify.js', 'js/blood.js', 'js/audio/sfx.js',
     'blood/wx.wasm',
     'js/data/openmeteo.js', 'js/data/metno.js', 'js/data/nws.js', 'js/data/radar.js', 'js/data/geocoding.js', 'js/data/providers.js', 'js/data/cache.js',
     'assets/fonts/Inter-latin.woff2', 'assets/fonts/SpaceGrotesk-latin.woff2',

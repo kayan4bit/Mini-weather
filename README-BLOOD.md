@@ -84,3 +84,34 @@ or emulator here.
   `standalone/android/run.sh` (compile `$app_dir/icon.png` into
   `mipmap-xxxhdpi/ic_launcher.png` and add `android:icon` to the manifest).
 - APK SHA-256 (3.0.0): `1e6b66a7fa0114c06855114329431ca2020e1fdd90b0c57ba0d4b19c094e65ae`
+
+## 4.0 — pure black dots, sounds, app fixes
+- Site: removed the animated sky layer (sun, clouds, moon, stars) and `js/sky.js`.
+  The page is now pure black with a white dot grid; cards, header and nav are black
+  with thin white lines, square corners and one red accent. The hero sunrise card
+  lost the sun-arc drawing and keeps the sunrise/sunset times as text.
+- Added the Blood "Weather lab" widget on the home page. It calls `labBlood()`
+  (wasm `wx_lab`) and shows dew point, wet bulb, humidex, Beaufort, UV burn time,
+  pressure trend, hydration, running, cycling, stargazing, laundry, sleep, pollen,
+  paint drying, fishing, mood and a dot-matrix humidity bar.
+- Sound effects: UI clicks and key ticks are now on by default (`uiSfx: true`).
+  `js/app.js` installs the effects at boot for the whole site (before, only the
+  garden view wired them). Toggle in Settings or in the Garden sound panel.
+- App 4.0.0 (build 4, versionCode 4): `mobile/build/BloodyWeather-4.0.0.apk`,
+  arm64-v8a, debug-signed, dot-matrix app icon.
+  Fixes:
+  - Air quality fetch no longer loops forever when the AQI request fails
+    (new `air_tried` flag, one request per place).
+  - Refresh no longer clears the AQI row and AQI is passed to the advisory engine.
+  - Poor air quality now creates an advisory, and US AQI >= 201 schedules a
+    severe notification (also when alerts are already on).
+  - Dew point and humidity dots use a safe fallback when humidity is missing.
+  - UI restyled to match the site: pure black cards, square corners, thin lines,
+    dot-matrix header and welcome stripe; smaller header so it does not clip.
+  APK SHA-256 (4.0.0): `a34fe5e71649c6fef45858fd64885967b5aa0ef97887461c959a048bca6ff7eb`
+- Emulator note: the APK has only arm64-v8a code (the Blood compiler emits
+  android-arm64 only). The x86_64 Android 11 emulator refuses to install it
+  (`INSTALL_FAILED_NO_MATCHING_ABIS`). An arm64 image cannot run on this x86_64
+  host: the Android emulator refuses arm64 guests on x86_64, and the bundled
+  qemu-system-aarch64 aborts on this 3.9 GB RAM VM. The app was checked with
+  `blood check` and 4 Blood app tests, not on a live emulator.

@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>BloodyWeather — 3D global weather · open data · no tracking</title>
+  <title>BloodyWeather — weather on a pure black dot grid · open data · no tracking</title>
   <meta name="description" content="BloodyWeather: an interactive 3D Earth with live global weather layers, hourly & 16-day forecasts, radar, air quality, official alerts, a weather-grown garden — powered by open data, fetched straight from your device. No ads, no tracking, no cookies, no API keys.">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="dark light">
-  <meta name="theme-color" content="#070405" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f7f0ee" media="(prefers-color-scheme: light)">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tilecache.rainviewer.com https://basemaps.cartocdn.com; font-src 'self'; connect-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -24,12 +24,6 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-
-  <div class="sky" aria-hidden="true">
-    <div class="sky__grad sky__grad--a"></div>
-    <div class="sky__grad sky__grad--b"></div>
-    <canvas id="sky-canvas" aria-hidden="true"></canvas>
-  </div>
 
   <div class="app">
     <header class="header" id="header"><div id="header-root"></div></header>

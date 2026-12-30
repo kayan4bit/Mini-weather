@@ -1,7 +1,7 @@
 /* BloodyWeather 3.0 · views · Nothing dot-matrix */
 .icon-btn .badge { position: absolute; top: 1px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; background: var(--accent); color: #fff; font-family: var(--font-mono); font-size: 9px; font-weight: 700; display: grid; place-items: center; line-height: 1; }
-.hero { padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-4); overflow: hidden; background: var(--bg-1); border: 1px solid var(--line-strong); position: relative; }
-.hero::before { content: ''; position: absolute; inset: 0; background: radial-gradient(circle at 82% 0%, rgba(var(--accent-rgb), 0.22), transparent 46%), repeating-linear-gradient(90deg, transparent 0 11px, rgba(255, 255, 255, 0.025) 11px 12px); pointer-events: none; }
+.hero { padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-4); overflow: hidden; background: #000; border: 1px solid var(--line-strong); position: relative; }
+.hero::before { content: ''; position: absolute; inset: 0; background: radial-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1.3px); background-size: 14px 14px; pointer-events: none; }
 .hero__top { display: flex; justify-content: space-between; gap: var(--space-4); align-items: flex-start; position: relative; }
 .hero__name { font-family: var(--font-mono); font-size: clamp(1.1rem, 2.4vw, 1.6rem); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.2; margin-top: 4px; }
 .hero__meta { margin-top: 8px; gap: 6px; } .hero__tools { display: flex; gap: 4px; flex: none; }
@@ -204,3 +204,9 @@
 .sparkle::before { content: '✦ '; color: var(--accent); }
 .credit { font-family: var(--font-mono); font-size: 0.5625rem; color: var(--ink-3); }
 .bar, .eq { height: 3px; background: var(--line); }
+.lab-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); }
+.lab-row { display: flex; flex-direction: column; gap: 2px; padding: 9px 10px; background: #000; font-family: var(--font-mono); font-size: 0.6875rem; }
+.lab-row__k { font-size: 0.5625rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--ink-3); }
+.lab-row__v { color: var(--ink-1); line-height: 1.45; }
+.lab-row__v b { color: var(--accent-3); }
+.lab-dots { letter-spacing: 0.12em; color: var(--accent); }
