@@ -61,6 +61,27 @@ fetch "$MIRROR/docs/screenshots/compare.png"      docs/screenshots/compare.png  
 fetch "$MIRROR/docs/screenshots/settings.png"     docs/screenshots/settings.png     ae1d04ac0548471a9e2d9c037d542506dd35ae2cfe8f2a3230aa953ebf498e4b
 fetch "$MIRROR/docs/screenshots/mobile.png"        docs/screenshots/mobile.png       c7bffab3f95d6e30afb5140c805de915bbef6376e151f2c7ed288c143802bb7a
 
+# ---- captured test fixtures (real provider payloads, sha256-pinned) ----
+fetch "$MIRROR/blood/fixtures/forecast.json" blood/fixtures/forecast.json cde2838da7021ec4770083bb8291e69d5e7e886692b064ce831d16c611739a25
+fetch "$MIRROR/blood/fixtures/met-oslo.json" blood/fixtures/met-oslo.json 9f456717f0edadf59ecd55c71fbdfd1e68fb361142aeede70c35025518604d4c
+fetch "$MIRROR/blood/fixtures/nws-grid-nyc.json" blood/fixtures/nws-grid-nyc.json 77d3c8f3882915a0c1e92ebf6f867c6d2288437b6244c89bb19fbb95d8e0d42c
+fetch "$MIRROR/blood/fixtures/nws-points-nyc.json" blood/fixtures/nws-points-nyc.json e18e6f8f960758c24ecdf79bd122635063b81ef6f06504940e8c67ed8e86b0d6
+fetch "$MIRROR/blood/fixtures/wttr-oslo.json" blood/fixtures/wttr-oslo.json 1f6d075bc2613306e93e2a3edbf5401d4e3aee92e69f4e232eee8a9123a985ae
+fetch "$MIRROR/tests/fixtures/air-quality.json" tests/fixtures/air-quality.json fd6382b192c3bb82dac7559c69dfa1e79fa7bf82edcb11d87d0f59d88fe9a882
+fetch "$MIRROR/tests/fixtures/archive.json" tests/fixtures/archive.json 028de33ab98fdd734cdcd7387f97a94d159cdbe7908e69c40a18353252b9a2f7
+fetch "$MIRROR/tests/fixtures/forecast.json" tests/fixtures/forecast.json cde2838da7021ec4770083bb8291e69d5e7e886692b064ce831d16c611739a25
+fetch "$MIRROR/tests/fixtures/geocode-search.json" tests/fixtures/geocode-search.json 0f5b0943fd652bf0b9df44ea5c5a7817cd5cc2cd175504310eb498d863d22be2
+fetch "$MIRROR/tests/fixtures/grid.json" tests/fixtures/grid.json 5b96bec7b959d84155583224fa24e7928b475d9834dd505fbe628f4724a6bf7f
+fetch "$MIRROR/tests/fixtures/met-oslo.json" tests/fixtures/met-oslo.json 9f456717f0edadf59ecd55c71fbdfd1e68fb361142aeede70c35025518604d4c
+fetch "$MIRROR/tests/fixtures/multi-current.json" tests/fixtures/multi-current.json c21ea40d5b2d803bbb6171498f0650592e32363b75cd7de646b99f84f989b2ccb
+fetch "$MIRROR/tests/fixtures/nws-alerts-sample.json" tests/fixtures/nws-alerts-sample.json 291e3b29797cf0223e39976cb98cd506a60109aaf5b4507e4d84072246c05e6f
+fetch "$MIRROR/tests/fixtures/nws-grid-nyc.json" tests/fixtures/nws-grid-nyc.json 77d3c8f3882915a0c1e92ebf6f867c6d2288437b6244c89bb19fbb95d8e0d42c
+fetch "$MIRROR/tests/fixtures/nws-point-alerts.json" tests/fixtures/nws-point-alerts.json e8ec08f6d87b23729bae92aa292783aa8ceaf8cc38e49f477084d253e93b37c6
+fetch "$MIRROR/tests/fixtures/nws-points-nyc.json" tests/fixtures/nws-points-nyc.json e18e6f8f960758c24ecdf79bd122635063b81ef6f06504940e8c67ed8e86b0d6
+fetch "$MIRROR/tests/fixtures/radar-maps.json" tests/fixtures/radar-maps.json f0e28ccaf444ec3b8f5a39fc17883b525be996adad7e66e56a3c08fd12cb67d2
+fetch "$MIRROR/tests/fixtures/reverse-geocode.json" tests/fixtures/reverse-geocode.json 3686cf6a975cecabf59a4d56ded2e1add3ef8a6d36a097e34c141a05055b7849
+fetch "$MIRROR/tests/fixtures/wttr-oslo.json" tests/fixtures/wttr-oslo.json 1f6d075bc2613306e93e2a3edbf5401d4e3aee92e69f4e232eee8a9123a985ae
+
 echo
 echo "assets restored. now build the Blood engine:"
 echo "  bash blood/scripts/build.sh    # check → test → lint → blood/wx.wasm"
