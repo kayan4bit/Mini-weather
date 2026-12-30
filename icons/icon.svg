@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="BloodyWeather">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#150609"/>
+      <stop offset="1" stop-color="#070405"/>
+    </linearGradient>
+    <linearGradient id="drop" x1="0.25" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#fb7185"/>
+      <stop offset="0.45" stop-color="#f43f5e"/>
+      <stop offset="1" stop-color="#be123c"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.34" cy="0.26" r="0.4">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect x="6" y="6" width="500" height="500" rx="112" fill="none" stroke="#f43f5e" stroke-opacity="0.35" stroke-width="4"/>
+  <!-- the blood drop -->
+  <path id="drop-shape" d="M256 96
+    C 296 168, 384 220, 384 316
+    A 128 128 0 1 1 128 316
+    C 128 220, 216 168, 256 96
+    Z" fill="url(#drop)"/>
+  <!-- specular sheen -->
+  <ellipse cx="212" cy="270" rx="46" ry="72" fill="url(#sheen)" transform="rotate(-24 212 270)"/>
+  <!-- a small storm bolt inside the drop -->
+  <path d="M262 228 L 216 316 L 252 316 L 232 402 L 300 296 L 260 296 Z"
+        fill="#150609" fill-opacity="0.85"/>
+</svg>
