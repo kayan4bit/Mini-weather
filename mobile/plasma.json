@@ -1,6 +1,6 @@
 {
-  "version": "1.1.0",
-  "build": 2,
+  "version": "2.0.0",
+  "build": 3,
   "permissions": {
     "location": "BloodyWeather uses your location to fetch the live forecast for where you are. Coordinates go only to Open-Meteo.",
     "notifications": "BloodyWeather schedules local alerts for severe forecast advisories on this device. There is no push server."

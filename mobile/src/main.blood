@@ -44,6 +44,8 @@ pub struct State {
     place_err: str = ""
     air: str = ""
     aqi: i64 = -1
+    sunrise: str = ""
+    sunset: str = ""
 }
 
 @derive(Eq, std.Json)
@@ -225,6 +227,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             if s.stage == "ready" {
                 s.stage = "fetching"
                 s.notice = ""
+                s.aqi = -1
+                s.air = ""
             }
         }
         .Loaded(ok, body) => {
@@ -251,6 +255,11 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                         s.aqi = -1
                         s.air = ""
                         s.updated = wx.chrono.hhmm_of(cur.time).clone()
+                        if b.daily.len() > 0 {
+                            let d0 = b.daily[0]
+                            if d0.sunrise.len() >= 16 { s.sunrise = wx.chrono.hhmm_of(d0.sunrise).clone() }
+                            if d0.sunset.len() >= 16 { s.sunset = wx.chrono.hhmm_of(d0.sunset).clone() }
+                        }
                         s.today = wx.chrono.date_of(cur.time).clone()
                         let now_s = cur.time.clone()
 
@@ -474,6 +483,12 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
                 }
                 v.text("temp", "${s.temp}°", native.Style { font_size: 84.0, weight: .Bold, color: TEXT, tabular: true })
                 v.text("feels", "Feels like ${s.feels}°  ·  Wind ${s.wind} km/h  ·  Humidity ${s.humidity}%  ·  Rain ${wx.fmt.fixed(s.precip, 1)} mm", native.Style { font_size: 14.0, color: DIM })
+                if s.sunrise.len() > 0 && s.sunset.len() > 0 {
+                    v.row("sun", native.Style { gap: 8.0, align: .Center, padding_top: 4.0 }) { v =>
+                        v.text("sunl", "Sun", native.Style { font_size: 13.0, color: DIM })
+                        v.text("sunv", "Rise ${s.sunrise} · Set ${s.sunset}", native.Style { font_size: 14.0, weight: .Semibold, color: TEXT })
+                    }
+                }
                 v.text("updated", "Updated ${s.updated} local time · Source: Open-Meteo (CC-BY 4.0)", native.Style { font_size: 12.0, color: DIM })
                 if s.aqi >= 0 {
                     v.row("air", native.Style { gap: 8.0, align: .Center, padding_top: 4.0 }) { v =>
