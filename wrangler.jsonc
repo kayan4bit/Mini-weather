@@ -1,21 +1,12 @@
+// Optional: deploy BloodyWeather as a static site on Cloudflare (Workers Assets).
+// No server code, no routes, no secrets — the whole app is static files.
+//   npx wrangler deploy
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "mini-weather",
+  "name": "bloodyweather",
   "compatibility_date": "2026-06-03",
-  "observability": {
-    "enabled": true
-  },
   "assets": {
     "directory": ".",
     "not_found_handling": "single-page-application"
-  },
-  "compatibility_flags": [
-    "nodejs_compat"
-  ],
-  "routes": [
-    {
-      "pattern": "/api/forecast",
-      "script": "forecast-api.js"
-    }
-  ]
+  }
 }
