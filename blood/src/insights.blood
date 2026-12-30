@@ -1,0 +1,448 @@
+namespace wx.insights
+
+// Rules that turn the forecast into advice: outfit, activity windows,
+// rain timing, briefing and derived advisories. Structured output only —
+// the view layer localises it.
+
+
+// 0 = extreme cold layers, 1 = warm layers, 2 = layers, 3 = light, 4 = very light
+@derive(Copy)
+pub struct Outfit {
+    pub level: u64,
+    pub heavy_coat: bool, pub jacket: bool, pub light_jacket: bool, pub tshirt: bool, pub shorts: bool,
+    pub gloves: bool, pub beanie: bool, pub boots: bool, pub umbrella: bool, pub windbreaker: bool,
+    pub sunglasses: bool, pub sunscreen: bool, pub traction_aids: bool,
+}
+
+pub fn outfit(feels_c: f64, wind_kmh: f64, precip_prob: u64, code: u64, uv: f64, is_day: bool) -> Outfit {
+    let wet = precip_prob >= 40 || wx.wmo.is_wet(code)
+    let snowy = wx.wmo.is_snowy(code)
+    let o = Outfit {
+        level: 4, heavy_coat: false, jacket: false, light_jacket: false, tshirt: false, shorts: false,
+        gloves: false, beanie: false, boots: false, umbrella: false, windbreaker: false,
+        sunglasses: false, sunscreen: false, traction_aids: false,
+    }
+    if feels_c <= -5.0 {
+        o.level = 0
+        o.heavy_coat = true
+        o.gloves = true
+        o.beanie = true
+        o.boots = true
+    } else {
+        if feels_c <= 8.0 {
+            o.level = 1
+            o.jacket = true
+        } else {
+            if feels_c <= 16.0 {
+                o.level = 2
+                o.light_jacket = true
+            } else {
+                if feels_c <= 24.0 {
+                    o.level = 3
+                    o.tshirt = true
+                } else {
+                    o.level = 4
+                    o.tshirt = true
+                    o.shorts = true
+                }
+            }
+        }
+    }
+    if o.level >= 2 && wind_kmh >= 25.0 { o.windbreaker = true }
+    if wet && !snowy { o.umbrella = true }
+    if snowy {
+        o.boots = true
+        o.gloves = true
+    }
+    if code == 56 || code == 57 || code == 66 || code == 67 { o.traction_aids = true }
+    if is_day && uv >= 3.0 {
+        o.sunglasses = true
+        o.sunscreen = true
+    }
+    o
+}
+
+// Outdoor comfort score 0..100 for an hour. A dry, mild, calm daylight hour
+// scores 85; everything else subtracts. kind: 0 walk, 1 run, 2 ride.
+pub fn hour_score(temp: f64, precip_prob: u64, precip_mm: f64, wind_kmh: f64, code: u64, uv: f64, is_day: bool, kind: u64) -> i64 {
+    let ideal_lo = if kind == 1 { 8.0 } else { if kind == 2 { 10.0 } else { 15.0 } }
+    let ideal_hi = if kind == 1 { 18.0 } else { if kind == 2 { 24.0 } else { 26.0 } }
+    let s: f64 = 50.0
+    if temp < ideal_lo {
+        s = s - (ideal_lo - temp) * 3.2
+    } else {
+        if temp > ideal_hi {
+            s = s - (temp - ideal_hi) * 3.0
+        } else {
+            s = s + 35.0
+        }
+    }
+    if precip_prob > 20 { s = s - (precip_prob - 20).to_f64() * 0.55 }
+    s = s - std.f64.min(precip_mm * 10.0, 30.0)
+    if wind_kmh > 20.0 { s = s - (wind_kmh - 20.0) * 0.7 }
+    if wx.wmo.is_thunder(code) { s = s - 60.0 }
+    if wx.wmo.is_snowy(code) { s = s - 20.0 }
+    if uv > 7.0 { s = s - (uv - 7.0) * 3.0 }
+    if !is_day { s = s - 25.0 }
+    std.num.clamp(s, 0.0, 100.0).round().to_i64()
+}
+
+// Derived (non-official) advisories from the forecast. Official warnings always
+// come from national weather services; these are honest, forecast-derived hints.
+@derive(Copy)
+pub struct Advisory {
+    pub kind: u64,      // 1 heat, 2 cold, 3 uv, 4 gust, 5 rain, 6 thunder, 7 fog, 8 aqi, 9 shift
+    pub severity: u64,  // 1 moderate, 2 severe
+    pub value: f64,     // the number that crossed the threshold
+}
+
+pub fn advisories(b: wx.providers.Bundle, aqi_us: f64) -> Vec<Advisory> {
+    let out: Vec<Advisory> = Vec.new()
+    let today = b.daily[0]
+    let cur = b.current
+    if wx.wmo.is_thunder(cur.code) || today.code >= 95 {
+        out.push(Advisory { kind: 6, severity: 2, value: 0.0 })
+    }
+    if today.max_temp >= 32.0 {
+        out.push(Advisory { kind: 1, severity: if today.max_temp >= 38.0 { 2 } else { 1 }, value: today.max_temp })
+    }
+    if today.min_temp <= -10.0 {
+        out.push(Advisory { kind: 2, severity: if today.min_temp <= -20.0 { 2 } else { 1 }, value: today.min_temp })
+    }
+    if today.uv_max >= 6.0 {
+        out.push(Advisory { kind: 3, severity: if today.uv_max >= 8.0 { 2 } else { 1 }, value: today.uv_max })
+    }
+    if cur.gusts >= 60.0 {
+        out.push(Advisory { kind: 4, severity: if cur.gusts >= 90.0 { 2 } else { 1 }, value: cur.gusts })
+    }
+    if today.precip_mm >= 10.0 {
+        out.push(Advisory { kind: 5, severity: if today.precip_mm >= 25.0 { 2 } else { 1 }, value: today.precip_mm })
+    }
+    // fog from the next valid hourly visibility
+    if b.hourly.len() > 0 && b.hourly[0].valid && b.hourly[0].visibility_km > 0.0 && b.hourly[0].visibility_km <= 1.0 {
+        out.push(Advisory { kind: 7, severity: 1, value: b.hourly[0].visibility_km })
+    }
+    if aqi_us >= 100.0 {
+        out.push(Advisory { kind: 8, severity: if aqi_us >= 200.0 { 2 } else { 1 }, value: aqi_us })
+    }
+    out
+}
+
+/// First hourly index at/after the current time (the series includes past days).
+pub fn upcoming_from(b: wx.providers.Bundle) -> u64 {
+    loop (i: u64 = 0) {
+        if i >= b.hourly.len() { break }
+        if b.hourly[i].time >= b.current.time { return i }
+        continue(i + 1)
+    }
+    0
+}
+
+// Next rain event within the hourly series, minutes from `from_time`.
+// Returns (start_offset_min, duration_min, total_mm) or (-1, 0, 0).
+@derive(Copy)
+pub struct Rain { pub start_min: i64, pub duration_min: i64, pub mm: f64 }
+
+pub fn rain_timing(b: wx.providers.Bundle, from_idx: u64) -> Rain {
+    let n = b.hourly.len()
+    let start: i64 = -1
+    let end: i64 = -1
+    let total: f64 = 0.0
+    let i = from_idx
+    loop (i = from_idx) {
+        if i >= n || i - from_idx >= 48 { break }
+        let h = b.hourly[i]
+        let rainy = h.valid && ((h.precip_mm >= 0.2 && !wx.wmo.is_snowy(h.code)) || (wx.wmo.is_wet(h.code) && !wx.wmo.is_snowy(h.code)) || wx.wmo.is_thunder(h.code))
+        if rainy && start < 0 { start = (i - from_idx).to_i64() * 60 }
+        if rainy {
+            end = (i - from_idx).to_i64() * 60 + 60
+            total = total + h.precip_mm
+        } else {
+            if start >= 0 { break }
+        }
+        continue(i + 1)
+    }
+    Rain { start_min: start, duration_min: if start >= 0 { end - start } else { 0 }, mm: total }
+}
+
+// ————————— full port of the presentation-time insight layer —————————
+// (formerly js/core/insights.js + js/data/advisories.js)
+
+// kinds: 0 thunder, 1 gust, 2 wind, 3 heat, 4 cold, 5 ice, 6 rain, 7 snow,
+//        8 fog, 9 uv, 10 aqi, 11 shift, 12 rain-tomorrow
+// severity: 0 severe, 1 warn, 2 info
+// window: 0 now, 1 12h, 2 today, 3 tomorrow
+@derive(Copy)
+pub struct Advisory2 {
+    pub kind: u64,
+    pub severity: u64,
+    pub window: u64,
+    pub v0: f64,
+    pub v1: f64,
+}
+
+pub const ADVISORY_COUNT: u64 = 13
+
+/// The hour's local minute-of-day from its "YYYY-MM-DDTHH:MM" time.
+fn hour_minute(h: wx.providers.Hour) -> i64 { wx.chrono.minute_of(h.time) }
+
+/// Is the hour's date the bundle's current date?
+fn is_today(h: wx.providers.Hour, today: str) -> bool { wx.chrono.date_of(h.time) == today }
+
+@derive(Copy)
+pub struct FeelsExpl { pub wind_delta: f64, pub hum_delta: f64, pub wind_cause: bool, pub hum_cause: bool }
+
+/// Wind chill / heat index based feels-like delta explanation.
+pub fn feels_explanation(cur: wx.providers.Current) -> FeelsExpl {
+    let wc = wx.feels.wind_chill(cur.temp, cur.wind)
+    let hi = wx.feels.heat_index(cur.temp, cur.humidity)
+    FeelsExpl { wind_delta: cur.temp - wc, hum_delta: hi - cur.temp, wind_cause: cur.temp - wc > 0.8, hum_cause: hi - cur.temp > 0.8 }
+}
+
+/// Best contiguous ≤3h windows (score ≥ 55) for walk/run/ride today.
+/// Returns per kind: (start_min, end_min, avg) with start −1 when none.
+@derive(Copy)
+pub struct Window { pub start_min: i64, pub end_min: i64, pub avg: i64, pub best_single: i64 }
+
+pub fn activity_windows(b: wx.providers.Bundle, now_min: i64) -> Windows {
+    let today = wx.chrono.date_of(b.current.time)
+    // remaining daylight-ish hours of today (unknown is_day kept as true by the fallbacks)
+    let idx: Vec<u64> = Vec.new()
+    loop (i: u64 = 0) {
+        if i >= b.hourly.len() { break }
+        let h = b.hourly[i]
+        let m = hour_minute(h)
+        if is_today(h, today) && m >= now_min && h.is_day {
+            idx.push(i)
+        }
+        continue(i + 1)
+    }
+    let walk = windows_for(b, idx.clone(), 0)
+    let run = windows_for(b, idx.clone(), 1)
+    let ride = windows_for(b, idx, 2)
+    Windows { walk: walk, run: run, ride: ride }
+}
+
+@derive(Copy)
+pub struct Windows { pub walk: Window, pub run: Window, pub ride: Window }
+
+fn windows_for(b: wx.providers.Bundle, idx: Vec<u64>, kind: u64) -> Window {
+    let scores: Vec<i64> = Vec.with_capacity(idx.len())
+    let best_single: i64 = 0
+    loop (i: u64 = 0) {
+        if i >= idx.len() { break }
+        let h = b.hourly[idx[i]]
+        let t = if h.feels != 0.0 { h.feels } else { h.temp }
+        let s = hour_score(t, h.precip_prob, h.precip_mm, h.wind, h.code, h.uv, h.is_day, kind)
+        scores.push(s)
+        if s > best_single { best_single = s }
+        continue(i + 1)
+    }
+    let w = Window { start_min: -1, end_min: -1, avg: 0, best_single: best_single }
+    let i: u64 = 0
+    while i < scores.len() {
+        if scores[i] < 55 {
+            i = i + 1
+            continue
+        }
+        let sum: i64 = 0
+        let n: u64 = 0
+        let j = i
+        while j < scores.len() && n < 3 && scores[j] >= 55 {
+            sum = sum + scores[j]
+            n = n + 1
+            j = j + 1
+        }
+        if n > 0 {
+            let avg = sum / n.to_i64()
+            if avg > w.avg || w.start_min < 0 {
+                let last = if j >= idx.len() { idx.len() - 1 } else { j }
+                w.start_min = hour_minute(b.hourly[idx[i]])
+                w.end_min = hour_minute(b.hourly[idx[last]])
+                w.avg = avg
+            }
+        }
+        i = j
+    }
+    w
+}
+
+@derive(Copy)
+pub struct DayScore { pub day: u64, pub score: i64 }
+
+/// Days ranked for outdoor plans: (day index, avg daylight score) top n.
+pub fn best_days(b: wx.providers.Bundle, today: str, n: u64) -> Vec<DayScore> {
+    let out: Vec<DayScore> = Vec.new()
+    let ranked: Vec<DayScore> = Vec.new()
+    loop (j: u64 = 0) {
+        if j >= b.daily.len() || j >= 10 { break }
+        if b.daily[j].date < today { continue(j + 1) }
+        let sum: i64 = 0
+        let cnt: u64 = 0
+        loop (i: u64 = 0) {
+            if i >= b.hourly.len() { break }
+            let h = b.hourly[i]
+            if wx.chrono.date_of(h.time) == b.daily[j].date && h.is_day {
+                let t = if h.feels != 0.0 { h.feels } else { h.temp }
+                sum = sum + hour_score(t, h.precip_prob, h.precip_mm, h.wind, h.code, h.uv, h.is_day, 0)
+                cnt = cnt + 1
+            }
+            continue(i + 1)
+        }
+        let avg = if cnt > 0 { sum / cnt.to_i64() } else { 0 }
+        ranked.push(DayScore { day: j, score: avg })
+        continue(j + 1)
+    }
+    // selection sort by score desc, take n
+    loop (k: u64 = 0) {
+        if k >= n || k >= ranked.len() { break }
+        let bi = k
+        loop (m: u64 = k) {
+            if m >= ranked.len() { break }
+            if ranked[m].score > ranked[bi].score { bi = m }
+            continue(m + 1)
+        }
+        if bi != k {
+            let tmp = ranked[k]
+            ranked[k] = ranked[bi]
+            ranked[bi] = tmp
+        }
+        out.push(ranked[k])
+        continue(k + 1)
+    }
+    out
+}
+
+/// Full advisory set (parity with the reference deriveAdvisories thresholds).
+pub fn derive_advisories(b: wx.providers.Bundle, aqi_us: f64) -> Vec<Advisory2> {
+    let out: Vec<Advisory2> = Vec.new()
+    if b.daily.len() == 0 { return out }
+    let today = b.daily[0]
+    let cur = b.current
+    // next 12 hours FROM NOW of codes/gusts/wind (hourly series includes past days)
+    let max_gust: f64 = cur.gusts
+    let max_wind: f64 = cur.wind
+    let codes: Vec<u64> = Vec.new()
+    codes.push(cur.code)
+    let n_next: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= b.hourly.len() || n_next >= 12 { break }
+        let h = b.hourly[i]
+        if h.time < cur.time { continue(i + 1) }
+        n_next = n_next + 1
+        if h.gusts > max_gust { max_gust = h.gusts }
+        if h.wind > max_wind { max_wind = h.wind }
+        codes.push(h.code)
+        continue(i + 1)
+    }
+    codes.push(today.code)
+    let has = fn_thunder_any(codes, cur.code)
+    let has_ice = fn_ice_any(codes)
+    let has_snow = fn_snow_any(codes)
+    let has_fog = fn_fog_any(codes)
+    let has_heavy_rain = fn_heavy_rain_any(codes)
+    let feels = if cur.feels != 0.0 { cur.feels } else { cur.temp }
+    let tmax = today.max_temp
+    let t1 = if b.daily.len() > 1 { b.daily[1].max_temp } else { MISSING_DAY }
+    let p1 = if b.daily.len() > 1 { b.daily[1].precip_mm } else { 0.0 }
+    let pp1 = if b.daily.len() > 1 { b.daily[1].precip_prob } else { 0 }
+
+    if has { out.push(Advisory2 { kind: 0, severity: 0, window: 0, v0: 0.0, v1: 0.0 }) }
+    if max_gust >= 90.0 { out.push(Advisory2 { kind: 1, severity: 0, window: 1, v0: max_gust, v1: 0.0 }) }
+    else { if max_gust >= 60.0 { out.push(Advisory2 { kind: 1, severity: 1, window: 1, v0: max_gust, v1: 0.0 }) }
+    else { if max_wind >= 70.0 { out.push(Advisory2 { kind: 2, severity: 1, window: 1, v0: max_wind, v1: 0.0 }) } } }
+    if feels >= 40.0 || tmax >= 40.0 { out.push(Advisory2 { kind: 3, severity: 0, window: 2, v0: feels, v1: tmax }) }
+    else { if feels >= 33.0 || tmax >= 33.0 { out.push(Advisory2 { kind: 3, severity: 1, window: 2, v0: feels, v1: tmax }) } }
+    if feels <= -20.0 { out.push(Advisory2 { kind: 4, severity: 0, window: 0, v0: feels, v1: 0.0 }) }
+    else { if feels <= -10.0 { out.push(Advisory2 { kind: 4, severity: 1, window: 0, v0: feels, v1: 0.0 }) } }
+    if has_ice { out.push(Advisory2 { kind: 5, severity: 0, window: 0, v0: 0.0, v1: 0.0 }) }
+    if today.precip_mm >= 40.0 { out.push(Advisory2 { kind: 6, severity: 0, window: 2, v0: today.precip_mm, v1: 0.0 }) }
+    else { if has_heavy_rain || today.precip_mm >= 25.0 { out.push(Advisory2 { kind: 6, severity: 1, window: 2, v0: today.precip_mm, v1: 0.0 }) } }
+    if has_snow { out.push(Advisory2 { kind: 7, severity: 1, window: 2, v0: 0.0, v1: 0.0 }) }
+    if has_fog { out.push(Advisory2 { kind: 8, severity: 2, window: 0, v0: 0.0, v1: 0.0 }) }
+    if today.uv_max >= 8.0 { out.push(Advisory2 { kind: 9, severity: 1, window: 2, v0: today.uv_max, v1: 0.0 }) }
+    else { if today.uv_max >= 6.0 { out.push(Advisory2 { kind: 9, severity: 2, window: 2, v0: today.uv_max, v1: 0.0 }) } }
+    if aqi_us >= 201.0 { out.push(Advisory2 { kind: 10, severity: 0, window: 0, v0: aqi_us, v1: 0.0 }) }
+    else { if aqi_us >= 101.0 { out.push(Advisory2 { kind: 10, severity: 1, window: 0, v0: aqi_us, v1: 0.0 }) }
+    else { if aqi_us >= 51.0 { out.push(Advisory2 { kind: 10, severity: 2, window: 0, v0: aqi_us, v1: 0.0 }) } } }
+    if t1 != MISSING_DAY {
+        let d = t1 - today.max_temp
+        let ad = if d < 0.0 { -d } else { d }
+        if ad >= 8.0 { out.push(Advisory2 { kind: 11, severity: 2, window: 3, v0: ad, v1: if d > 0.0 { 1.0 } else { 0.0 } }) }
+    }
+    if pp1 >= 70 && p1 >= 5.0 { out.push(Advisory2 { kind: 12, severity: 2, window: 3, v0: pp1.to_f64(), v1: p1 }) }
+    out
+}
+
+const MISSING_DAY: f64 = -9999.0
+
+fn fn_thunder_any(codes: Vec<u64>, cur: u64) -> bool {
+    if wx.wmo.is_thunder(cur) { return true }
+    loop (i: u64 = 0) {
+        if i >= codes.len() { break }
+        if wx.wmo.is_thunder(codes[i]) { return true }
+        continue(i + 1)
+    }
+    false
+}
+
+fn fn_ice_any(codes: Vec<u64>) -> bool {
+    loop (i: u64 = 0) {
+        if i >= codes.len() { break }
+        let c = codes[i]
+        if c == 56 || c == 57 || c == 66 || c == 67 { return true }
+        continue(i + 1)
+    }
+    false
+}
+
+fn fn_snow_any(codes: Vec<u64>) -> bool {
+    loop (i: u64 = 0) {
+        if i >= codes.len() { break }
+        if wx.wmo.is_snowy(codes[i]) { return true }
+        continue(i + 1)
+    }
+    false
+}
+
+fn fn_fog_any(codes: Vec<u64>) -> bool {
+    loop (i: u64 = 0) {
+        if i >= codes.len() { break }
+        let c = codes[i]
+        if c == 45 || c == 48 { return true }
+        continue(i + 1)
+    }
+    false
+}
+
+fn fn_heavy_rain_any(codes: Vec<u64>) -> bool {
+    loop (i: u64 = 0) {
+        if i >= codes.len() { break }
+        let c = codes[i]
+        if c == 65 || c == 82 { return true }
+        continue(i + 1)
+    }
+    false
+}
+
+/// UV band: 0 low, 1 moderate, 2 high, 3 very high, 4 extreme (burn minutes 0 = none).
+@derive(Copy)
+pub struct UvBand { pub band: u64, pub burn_min: i64 }
+
+pub fn uv_band(uv: f64) -> UvBand {
+    if uv < 3.0 { return UvBand { band: 0, burn_min: 0 } }
+    if uv < 6.0 { return UvBand { band: 1, burn_min: 45 } }
+    if uv < 8.0 { return UvBand { band: 2, burn_min: 30 } }
+    if uv < 11.0 { return UvBand { band: 3, burn_min: 20 } }
+    UvBand { band: 4, burn_min: 12 }
+}
+
+/// US AQI band: 0..6 (good → hazardous).
+pub fn aqi_band(aqi: f64) -> u64 {
+    if aqi <= 50.0 { return 0 }
+    if aqi <= 100.0 { return 1 }
+    if aqi <= 150.0 { return 2 }
+    if aqi <= 200.0 { return 3 }
+    if aqi <= 300.0 { return 4 }
+    5
+}
