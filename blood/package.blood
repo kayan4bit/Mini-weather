@@ -1,0 +1,6 @@
+Package {
+    name: "wx"
+    version: "0.1.0"
+    entry: "wx.bridge"
+    ffi: Ffi { symbols: ["wx_normalize", "wx_insights", "wx_garden", "wx_roast", "wx_astro", "wx_rand", "wx_hash", "wx_met", "wx_wttr", "wx_nws", "wx_nws_alerts", "wx_advisories", "wx_windows", "wx_briefing", "wx_uv_band", "wx_aqi_band", "wx_feels_expl", "wx_outfit", "wx_best_days", "wx_hour_score"] }
+}

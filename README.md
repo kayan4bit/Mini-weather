@@ -1,263 +1,141 @@
-# 🌍 Mini Weather - Real-time Global Weather App
+# BloodyWeather — the 3D global weather platform, written in Blood
 
-**Ultra-fast, privacy-first weather with real-time updates, optimized for Railway, iOS, iPad, and all mobile devices**
+**An interactive 3D Earth with live global weather. Every computation — every
+normaliser, forecast insight and garden — is written in
+[Blood](https://blood-lang.org) and compiled to WebAssembly.**
 
-## ⚡ Real-Time Features
+BloodyWeather pairs a WebGL 3D globe with a real meteorological engine:
+multi-provider open data with an honest fallback chain, Doppler radar, air
+quality, official alerts, a weather-grown garden and a roast machine. The
+visual identity follows the Blood language's dark crimson aesthetic.
 
-- **30-second weather updates** - Always current data
-- **Real-time location tracking** - 5-minute location refresh
-- **Live time display** - Synchronized with server
-- **Background sync** - Updates even when app backgrounded
-- **Instant notifications** - Push alerts in real-time
+**No API keys. No cookies. No tracking. No ads. No accounts. Your device fetches
+the data directly from the providers.**
 
-## 📱 Device Optimization
+![BloodyWeather](icons/icon.svg)
 
-### iOS/iPad Optimized
-✅ Safe area insets (notch, home indicator)
-✅ Haptic feedback ready
-✅ Full-screen webapp support
-✅ Swipe navigation ready
-✅ Landscape/portrait support
-✅ Edge-to-edge display
-✅ No address bar interference
+## The architecture — Blood all the way down
 
-### Railway/Mobile Optimized
-✅ Minimal network footprint
-✅ Optimized for slow connections
-✅ Tiny bundle size (~50KB)
-✅ Fast load times
-✅ Progressive enhancement
-✅ Touch-first interface
-✅ 44px+ touch targets
-✅ No hover states on mobile
-
-### Platform Support
-- ✅ iOS 15+ (Full support)
-- ✅ iPadOS 15+ (Multi-window)
-- ✅ Android 5+
-- ✅ Windows 11
-- ✅ macOS 11+
-- ✅ Linux
-
-## 🔐 Privacy & Security
-
-### Zero-Tracking Architecture
-- ✅ **No analytics** - No event tracking
-- ✅ **No cookies** - No persistent tracking
-- ✅ **No fingerprinting** - No device ID tracking
-- ✅ **No third-party** - No external services
-- ✅ **Local only** - All data stored locally
-- ✅ **GDPR compliant** - Full privacy
-- ✅ **Clear data button** - One-click purge
-- ✅ **Open-source** - Full transparency
-
-### Data Protection
-- Location used only for weather fetching
-- No location storage
-- No user profile creation
-- No data sharing
-- All data in-app only
-- Automatic data cleanup
-
-## 🎨 50+ Beautiful Themes
-
-Dark, Light, Ocean, Sunset, Forest, Lavender, Berry, Mint, Coffee, Nord, Dracula, Gruvbox, Solarized, Cyberpunk, Monochrome, Warm, Cool, Neon, Pastel, Retro, Cherry, Aurora, Midnight, Slate, Amber, Rose, Emerald, Sapphire, Ruby, Topaz, Pearl, Shadow, Eclipse, Nebula, Solstice, Glacier, Desert, Jungle, Coral, Storm, Flame, Ice, Twilight, Mystic, Ethereal, Radiant, Obsidian, Amethyst, Jade, Bronze, Silver, Gold, Copper, Platinum
-
-## ⚡ Real-Time Weather Data
-
-### Current Conditions
-- Real-time temperature
-- Wind speed, gusts, direction
-- Humidity percentage
-- UV Index
-- Atmospheric pressure
-- Visibility
-- Cloud coverage
-- Precipitation
-- Apparent temperature
-
-### Forecasts
-- 24-hour hourly updates
-- 7-day daily forecast
-- Real-time precipitation alerts
-- Wind warnings
-- UV alerts
-
-### Location Data
-- Precise geolocation
-- Accuracy display (meters)
-- Local timezone detection
-- Real-time clock
-- Reverse geocoding
-
-## 🚀 Getting Started
-
-### Quick Deploy to Railway
-
-```bash
-# Clone
-git clone https://github.com/kayan4bit/mini-weather.git
-cd mini-weather
-
-# Deploy with Railway CLI
-railway up
+```
+┌──────────────────────────────────────────────────────────────────┐
+│  blood/                          the engine — 100% Blood           │
+│    src/providers.blood             Open-Meteo JSON → typed bundle │
+│    src/metno.blood                 MET Norway symbol/time decode  │
+│    src/nws.blood                   NWS alerts + gridpoints        │
+│    src/wttr.blood                   wttr.in j1 (all-string values) │
+│    src/chrono.blood                 civil dates, ISO/12h/durations│
+│    src/astro.blood                   subsolar, sun times, moon     │
+│    src/feels.blood                   wind chill + heat index      │
+│    src/insights.blood                outfit, windows, advisories   │
+│    src/garden.blood                  the weather garden           │
+│    src/roast.blood                   the roast machine            │
+│    src/bridge.blood                  the wasm export surface       │
+│    wx.wasm                           built engine (~470 KB)        │
+├──────────────────────────────────────────────────────────────────┤
+│  js/                             the browser platform layer        │
+│    blood.js                          the bridge to wx.wasm         │
+│    data/*.js                         fetching, caching, fallbacks  │
+│    views/*.js                          the UI, WebGL globe, charts │
+│    sw.js                            offline shell                  │
+└──────────────────────────────────────────────────────────────────┘
 ```
 
-### Local Testing
+Every normaliser and every piece of advice math runs inside the Blood engine:
+Open-Meteo, MET Norway, wttr.in and NWS gridpoints decoding, astronomy,
+feels-like science, activity windows, daily briefings, derived advisories,
+the garden and the roast. JavaScript fetches (with `credentials: 'omit'`,
+`referrerPolicy: 'no-referrer'`), renders, and owns the browser-only APIs —
+WebGL, the service worker, geolocation — which no compiled language replaces.
 
-```bash
-# Python
-python -m http.server 8000
+`blood test` runs the engine's 48 fixture- and almanac-verified tests natively;
+`node --test tests/` runs the 68 app tests, which load `wx.wasm` and exercise
+the real engine.
 
-# Node.js
-npx serve
+## Install and develop
 
-# PHP
-php -S localhost:8000
+No build step, no dependencies, no configuration:
+
+```sh
+git clone https://github.com/kayan4bit/Mini-weather
+cd Mini-weather
+bash scripts/setup.sh               # restore the sha256-pinned vendor assets
+bash blood/scripts/build.sh          # build the engine (needs Blood 0.0.28+ and Clang 16+)
+python3 -m http.server 8000     # any static server
+open http://localhost:8000
 ```
 
-Then visit: `http://localhost:8000`
+That's the whole setup. There are no API keys to obtain and no environment
+variables to set — every provider is key-free (see below). The
+[engine CI](.github/workflows/engine.yml) builds `wx.wasm` and restores the
+vendored assets on every push, so a fresh clone is usually already runnable.
 
-## 📲 Install as App
+## The providers — all open, all key-free
 
-### iOS/iPadOS
-1. Open in Safari
-2. Tap Share → Add to Home Screen
-3. Customize name (optional)
-4. Tap Add
-5. Launch from home screen
-6. Full-screen experience
-7. Push notifications work
+Your browser talks to the providers directly. Nothing proxies through us.
 
-### Android
-1. Open in Chrome
-2. Tap menu → Install app
-3. Select screen (home/app drawer)
-4. Full PWA features
-5. Notification support
+| Provider | Provides | Licence |
+|---|---|---|
+| **Open-Meteo** | Primary forecast: hourly + 16-day, cross-checked against ECMWF IFS | CC-BY 4.0 |
+| **MET Norway** (Yr) | Fallback forecast, Nordic-RR | NLOD / CC-BY 4.0 |
+| **US National Weather Service** | Official severe alerts + US fallback | Public domain |
+| **RainViewer** | Doppler radar composites + nowcast | Free tier |
+| **CARTO** (OSM data) | Dark radar basemap tiles | ODbL data / free tiles |
+| **Open-Meteo Archive** (ERA5) | Historical weather for the garden | CC-BY 4.0 |
+| **Open-Meteo Geocoding** | City search | CC-BY 4.0 |
+| **BigDataCloud** | Reverse geocoding for GPS locate | Free tier |
+| **ipwho.is** | Approximate location ONLY when GPS is denied | Free tier |
+| **wttr.in** | Last-resort text weather | Custom |
 
-### Desktop
-1. Click install button (address bar)
-2. Or right-click → Install app
-3. Native app window
-4. Offline support
+If a provider is down or rate-limited, the app says so honestly — a badge
+shows which source produced the data and whether it is a limited fallback or
+stale cache. Simulated things (the garden's plant layout, the roast machine,
+soundscapes) are labelled as such; they never masquerade as measurements.
 
-## 🔄 Real-Time Sync
+## The features
 
-- **30-second updates** - Weather refreshes every 30 seconds
-- **Location sync** - 5-minute position updates
-- **Background updates** - Syncs when backgrounded
-- **Smart caching** - Offline data available
-- **Push notifications** - Real-time alerts
+- **3D Earth** — day/night shading from the real subsolar point, city lights,
+  atmospheric glow, stars, 7 weather layers (temperature, precipitation, wind,
+  pressure, humidity, clouds, visibility), animated wind particles, storm
+  cells, NWS warning polygons, radar overlay, fly-to search, timeline.
+- **Real location** — GPS when you allow it; if it's denied, a clearly
+  labelled city-level IP estimate (never silently, never stored precisely).
+- **Forecasts** — interactive hourly chart, 16-day detail, feels-like science
+  with physical causes, UV guidance, air quality (CAMS), 10-day calendar,
+  travel planner, history with CSV export.
+- **Alerts** — official NWS warnings (US) with polygons on the globe, plus
+  clearly-labelled forecast-derived advisories elsewhere.
+- **The Weather Garden** — a plot that grows from the *real* weather of the
+  current month at your location: frost, heat, storms and drought leave marks,
+  and the layout is deterministic so everyone in the same place sees the same
+  garden. Three robots keep the log.
+- **The Roast Machine** — 175,200 deterministic insults; ~35% of burns weave
+  in the actual sky over you.
+- **Assistant** — answers about your actual data; optional remote model
+  (bring your own https endpoint, key stored only with consent).
+- **PWA** — installable, offline shell, cached last-known weather.
+- **Privacy** — consent-gated storage, no cookies, no analytics, erase-all,
+  full in-app Privacy Notice and Terms of Service.
+- **Full i18n** — English and Spanish; French, German, Hindi cores.
 
-## 📊 Performance
+## Testing
 
-| Metric | Value |
-|--------|-------|
-| Bundle Size | ~50KB |
-| Initial Load | <1s |
-| Update Speed | 30s |
-| API Calls | Minimal |
-| Battery Impact | Minimal |
-| Network Usage | Optimized |
-
-## 🛡️ Security & Privacy
-
-- **HTTPS only** - Secure data transmission
-- **No cookies** - No persistent tracking
-- **No analytics** - Zero telemetry
-- **No ads** - Ad-free experience
-- **No popups** - Clean UI
-- **No tracking pixels** - Full privacy
-- **Content Security Policy** - XSS protection
-- **Permissions minimal** - Only location needed
-
-## 🌐 Global Coverage
-
-- **Every country** - Worldwide support
-- **Every region** - Local accuracy
-- **Multi-language** - 50+ languages
-- **Time zones** - Automatic detection
-- **Units** - Celsius/Fahrenheit toggle
-
-## 📱 Mobile-First Design
-
-### Touch Optimization
-- 44px minimum touch targets
-- Swipe gestures ready
-- No hover states on mobile
-- Optimized spacing
-- Large readable text
-- High contrast colors
-
-### Network Optimization
-- Minimal data usage
-- Optimized API calls
-- Smart caching
-- Gzip compression
-- Progressive loading
-
-### Device Optimization
-- Responsive layouts
-- Safe area handling
-- Notch support
-- Dark mode support
-- Low-power mode support
-
-## 🔌 API Used
-
-- **Open-Meteo** - Free weather data (no API key)
-- **OpenStreetMap Nominatim** - Reverse geocoding
-
-## 📦 Deployment Options
-
-### Railway
-```bash
-railway link
-railway up
+```sh
+cd blood && blood test          # 48 engine tests (almanac + real fixtures)
+cd .. && node --test tests/     # 68 app tests, including the wasm engine
 ```
 
-### GitHub Pages
-```bash
-git push origin main
-# Enable GitHub Pages in settings
-```
+Engine tests verify sunrise/sunset against USNO almanac values, the real
+52 KB Open-Meteo fixture, the real MET Norway, wttr.in and NWS payloads,
+garden determinism and roast combinatorics. App tests cover units, i18n
+placeholders, the provider fallback chain, static security/privacy/a11y
+checks, and the wasm bridge.
 
-### Vercel
-```bash
-vercel
-```
+See [AUDIT_REPORT.md](AUDIT_REPORT.md) for the audit passes and their findings.
 
-### Netlify
-```bash
-netlify deploy
-```
+## Licence & credits
 
-### Docker
-```bash
-docker run -p 8000:8000 -v $(pwd):/app python:3 python -m http.server 8000
-```
-
-## 🤝 Contributing
-
-Contributions welcome!
-- Report bugs
-- Suggest features
-- Improve performance
-- Add themes
-- Fix issues
-
-## 📄 License
-
-MIT - Free to use, modify, distribute
-
-## 💬 Support
-
-- Issues: [GitHub Issues](https://github.com/kayan4bit/mini-weather/issues)
-- Discussions: [GitHub Discussions](https://github.com/kayan4bit/mini-weather/discussions)
-
----
-
-**Built with ❤️ for real-time, private, beautiful weather forecasting**
-
-⭐ Star if you love it!
+Weather data by Open-Meteo, MET Norway, the US National Weather Service,
+RainViewer and BigDataCloud. Map data © OpenStreetMap contributors, tiles by
+CARTO. Globe rendering by self-hosted three.js. Typefaces: Inter and Space
+Grotesk (self-hosted subsets). The engine is written in Blood
+([blood-lang.org](https://blood-lang.org)).
