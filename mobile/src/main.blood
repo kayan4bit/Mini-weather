@@ -38,7 +38,16 @@ pub struct State {
     alerts_on: bool = false
     want_alerts: bool = false
     sent: str = ""
+    place_q: str = ""
+    results: Vec<PlaceRow> = []
+    looking: bool = false
+    place_err: str = ""
+    air: str = ""
+    aqi: i64 = -1
 }
+
+@derive(Eq, std.Json)
+pub struct PlaceRow { pub label: str = "", pub lat: f64 = 0.0, pub lon: f64 = 0.0 }
 
 @derive(Eq)
 pub enum Msg {
@@ -49,10 +58,21 @@ pub enum Msg {
     Refresh
     EnableAlerts
     NotifyPerm(bool)
+    Query(str)
+    Search
+    Searched(bool, str)
+    Pick(u64)
+    Air(bool, str)
 }
 
 @derive(std.Json)
 struct LocFix { latitude: f64, longitude: f64 }
+@derive(std.Json)
+struct SearchOut { results: Vec<PlaceRow> }
+@derive(std.Json)
+struct AirOut { current: AirCur }
+@derive(std.Json)
+struct AirCur { us_aqi: f64 }
 
 const BG: native.Color = native.rgb(0x070405)
 const CARD: native.Color = native.rgb(0x140B0F)
@@ -68,6 +88,45 @@ const BTN2: native.Style = native.Style { padding_y: 14.0, padding_x: 16.0, radi
 const CARD_STYLE: native.Style = native.Style { background: CARD, radius: 20.0, padding: 18.0, gap: 8.0, border_width: 1.0, border_color: CARD2 }
 
 // ————————— helpers —————————
+
+fn urlencode(s: str) -> str {
+    let out = ""
+    loop (i: u64 = 0) {
+        if i >= s.len() { break }
+        let c = s.byte(i)
+        let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95 || c == 46 || c == 126
+        if ok { out.push(s[i..i+1]) } else { out.push("%${hex2(c)}") }
+        continue(i + 1)
+    }
+    out
+}
+
+fn hex2(c: u8) -> str {
+    let hi = (c / 16) & 15
+    let lo = c & 15
+    "${dig(hi)}${dig(lo)}"
+}
+
+fn dig(n: u8) -> str {
+    match n {
+        0 => "0"
+        1 => "1"
+        2 => "2"
+        3 => "3"
+        4 => "4"
+        5 => "5"
+        6 => "6"
+        7 => "7"
+        8 => "8"
+        9 => "9"
+        10 => "A"
+        11 => "B"
+        12 => "C"
+        13 => "D"
+        14 => "E"
+        _ => "F"
+    }
+}
 
 fn forecast_url(lat: f64, lon: f64) -> str {
     "https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day,pressure_msl&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,daylight_duration,sunshine_duration,uv_index_max,precipitation_sum,rain_sum,snowfall_sum,precipitation_hours,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant&timezone=auto&forecast_days=7"
@@ -189,6 +248,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                         s.wind = cur.wind.round().to_i64()
                         s.humidity = cur.humidity.round().to_i64()
                         s.precip = cur.precip_mm
+                        s.aqi = -1
+                        s.air = ""
                         s.updated = wx.chrono.hhmm_of(cur.time).clone()
                         s.today = wx.chrono.date_of(cur.time).clone()
                         let now_s = cur.time.clone()
@@ -286,6 +347,56 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                 s.want_alerts = true
             }
         }
+        .Query(v) => { s.place_q = v; s.place_err = "" }
+        .Search => {
+            if s.place_q.trim().len() == 0 {
+                s.place_err = "Type a city name first."
+            } else {
+                s.looking = true
+                s.place_err = ""
+                s.results = []
+            }
+        }
+        .Searched(ok, body) => {
+            s.looking = false
+            if ok {
+                let r = std.json.decode<SearchOut>(body) catch { _ => SearchOut { results: [] } }
+                s.results = r.results
+                if s.results.len() == 0 { s.place_err = "No places found. Try another name." }
+            } else {
+                s.place_err = "Search failed. Check your connection and try again."
+            }
+        }
+        .Pick(i) => {
+            if i < s.results.len() {
+                let p = s.results[i]
+                s.lat = p.lat
+                s.lon = p.lon
+                s.place = p.label.clone()
+                s.results = []
+                s.place_q = ""
+                s.stage = "fetching"
+                s.error = ""
+                s.notice = ""
+            }
+        }
+        .Air(ok, body) => {
+            if ok {
+                let a = std.json.decode<AirOut>(body) catch { _ => AirOut { current: AirCur { us_aqi: -1.0 } } }
+                s.aqi = a.current.us_aqi.round().to_i64()
+                if s.aqi >= 0 && s.aqi <= 500 {
+                    if s.aqi <= 50 { s.air = "Good" }
+                    else { if s.aqi <= 100 { s.air = "Moderate" }
+                    else { if s.aqi <= 150 { s.air = "Unhealthy for sensitive groups" }
+                    else { if s.aqi <= 200 { s.air = "Unhealthy" }
+                    else { if s.aqi <= 300 { s.air = "Very unhealthy" }
+                    else { s.air = "Hazardous" } } } } }
+                } else {
+                    s.aqi = -1
+                    s.air = ""
+                }
+            }
+        }
         .NotifyPerm(ok) => {
             s.want_alerts = false
             if ok {
@@ -334,6 +445,28 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
     v.scroll("page", native.Style { flex: 1.0 }) { v =>
         v.col("content", native.Style { padding: 18.0, gap: 14.0, padding_bottom: 56.0 }) { v =>
             // ——— current conditions
+            v.row("searchbox", native.Style { gap: 8.0, align: .Center }) { v =>
+                v.field("q", s.place_q, native.Field { placeholder: "Search a city" }, native.Style { flex: 1.0, background: CARD, radius: 14.0, padding_x: 12.0, padding_y: 11.0, color: TEXT, font_size: 15.0 }, .Query)
+                v.button("go", "Find", .Search, native.Style { padding_y: 12.0, padding_x: 14.0, radius: 14.0, background: CARD2, color: TEXT, font_size: 14.0, weight: .Semibold, press_scale: 0.97 })
+            }
+            if s.looking {
+                v.row("looking", native.Style { gap: 8.0, align: .Center }) { v =>
+                    v.spinner("sspin", ROSE)
+                    v.text("st", "Searching places…", native.Style { font_size: 13.0, color: DIM })
+                }
+            }
+            if s.place_err.len() > 0 {
+                v.text("placeerr", s.place_err, native.Style { font_size: 13.0, color: AMBER })
+            }
+            if s.results.len() > 0 {
+                v.col("results", native.Style { background: CARD, radius: 16.0, padding: 10.0, gap: 4.0 }) { v =>
+                    let ri: u64 = 0
+                    while ri < s.results.len() && ri < 5 {
+                        v.button("r${ri}", s.results[ri].label, .Pick(ri), native.Style { padding_y: 10.0, padding_x: 10.0, radius: 10.0, background: CARD2, color: TEXT, font_size: 14.0, press_scale: 0.98 })
+                        ri = ri + 1
+                    }
+                }
+            }
             v.col("hero", native.Style { background: CARD, radius: 22.0, padding: 20.0, gap: 6.0, border_width: 1.0, border_color: CARD2 }) { v =>
                 v.row("top", native.Style { justify: .Between, align: .Center }) { v =>
                     v.text("place", s.place, native.Style { font_size: 15.0, weight: .Semibold, color: TEXT })
@@ -342,6 +475,12 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
                 v.text("temp", "${s.temp}°", native.Style { font_size: 84.0, weight: .Bold, color: TEXT, tabular: true })
                 v.text("feels", "Feels like ${s.feels}°  ·  Wind ${s.wind} km/h  ·  Humidity ${s.humidity}%  ·  Rain ${wx.fmt.fixed(s.precip, 1)} mm", native.Style { font_size: 14.0, color: DIM })
                 v.text("updated", "Updated ${s.updated} local time · Source: Open-Meteo (CC-BY 4.0)", native.Style { font_size: 12.0, color: DIM })
+                if s.aqi >= 0 {
+                    v.row("air", native.Style { gap: 8.0, align: .Center, padding_top: 4.0 }) { v =>
+                        v.text("airl", "Air quality", native.Style { font_size: 13.0, color: DIM })
+                        v.text("airv", "US AQI ${s.aqi} · ${s.air}", native.Style { font_size: 14.0, weight: .Semibold, color: if s.aqi <= 100 { TEXT } else { AMBER } })
+                    }
+                }
                 if s.stage == "fetching" {
                     v.row("refreshing", native.Style { gap: 8.0, align: .Center, padding_top: 4.0 }) { v =>
                         v.spinner("spin", ROSE)
@@ -430,6 +569,12 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
     }
     if s.stage == "ready" {
         v.every("poll", 600000.0, .Refresh)
+        if s.aqi < 0 {
+            v.fetch("air", native.Request { url: "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${s.lat}&longitude=${s.lon}&current=us_aqi&timezone=auto" }) { move r => .Air(r.ok, r.body.clone()) }
+        }
+    }
+    if s.looking {
+        v.fetch("geo", native.Request { url: "https://geocoding-api.open-meteo.com/v1/search?name=${urlencode(s.place_q)}&count=5&language=en&format=json" }) { move r => .Searched(r.ok, r.body.clone()) }
     }
     if s.want_alerts {
         v.call("nperm", "notifications", "request", "[]") { move r => .NotifyPerm(r.ok) }
