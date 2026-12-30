@@ -64,3 +64,23 @@ or emulator here.
   `X-Frame-Options: DENY`, `Permissions-Policy` (geolocation only for self),
   `Cross-Origin-Opener-Policy: same-origin`.
 - `dist/` is the upload folder for the worker (it is rebuilt from the repo files).
+
+## 3.0 — Nothing dot-matrix remake
+- New UI: the old CSS was removed and rewritten in a Nothing OS-inspired dot-matrix style
+  (`css/tokens.css`, `base.css`, `views.css`, `globe.css`, `icons.css`):
+  pure black canvas with a dot grid, square corners, dashed dividers, mono uppercase
+  labels, one signal red accent, dotted bars and corner marks.
+- 20 new Blood modules (with 12 new tests, 71 Blood tests in total):
+  `dew`, `wetbulb`, `humidex`, `beaufort`, `windrose`, `visibility`, `pressure_trend`,
+  `uv`, `air`, `hydrate`, `run`, `cycle`, `stargaze`, `laundry`, `sleep`, `pollen`,
+  `paint`, `fishing`, `mood`, `dotmatrix` (●○ dot bars for the Nothing style).
+  They are exposed to the site through one wasm call: `wx_lab` / `labBlood()`.
+- Android app 3.0.0 (build 3, versionCode 3):
+  `mobile/build/BloodyWeather-3.0.0.apk` — signed debug APK, arm64-v8a,
+  adds the dot-matrix theme, dew point, Beaufort scale, humidity dot bar and a
+  weather mood line, plus the earlier city search and air quality (US AQI).
+  It has an app icon (dot-matrix cloud + red bar) at `mobile/icon.png`.
+  Icon note: the APK icon needs a small patch in the local blood-native
+  `standalone/android/run.sh` (compile `$app_dir/icon.png` into
+  `mipmap-xxxhdpi/ic_launcher.png` and add `android:icon` to the manifest).
+- APK SHA-256 (3.0.0): `1e6b66a7fa0114c06855114329431ca2020e1fdd90b0c57ba0d4b19c094e65ae`

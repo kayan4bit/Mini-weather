@@ -1,0 +1,9 @@
+namespace wx.hydrate
+
+// Suggested extra water in millilitres per hour.
+pub fn per_hour(t: f64, rh: f64, active: bool) -> i64 {
+    let base: i64 = if t >= 30.0 { 500 } else { if t >= 24.0 { 350 } else { if t >= 18.0 { 250 } else { 150 } } }
+    let extra: i64 = if active { 300 } else { 0 }
+    let humid: i64 = if rh >= 70.0 && t >= 24.0 { 100 } else { 0 }
+    base + extra + humid
+}

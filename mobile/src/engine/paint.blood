@@ -1,0 +1,16 @@
+namespace wx.paint
+
+// Rough drying time in hours for outdoor paint.
+pub fn dry_hours(t: f64, rh: f64, wind: f64) -> i64 {
+    let base = 6.0 - (t - 10.0) * 0.18
+    let hum = (rh - 50.0) * 0.05
+    let breeze = wind * 0.03
+    let h = base + hum - breeze
+    if h < 1.0 { return 1 }
+    if h > 24.0 { return 24 }
+    h.round().to_i64()
+}
+
+pub fn ok(t: f64, rh: f64, pop: f64) -> bool {
+    t >= 8.0 && rh <= 85.0 && pop < 50.0
+}

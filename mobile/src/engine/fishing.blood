@@ -1,0 +1,16 @@
+namespace wx.fishing
+
+fn clamp(v: f64) -> f64 {
+    if v < 0.0 { return 0.0 }
+    if v > 100.0 { return 100.0 }
+    v
+}
+
+// 0..100 fishing outlook from wind, 3h pressure change, cloud cover and temperature.
+pub fn score(wind: f64, delta: f64, cloud: f64, t: f64) -> i64 {
+    let wind_pen = if wind > 15.0 { (wind - 15.0) * 2.5 } else { 0.0 }
+    let press_bonus = if delta < -0.5 { 15.0 } else { if delta > 1.0 { -10.0 } else { 5.0 } }
+    let cloud_bonus = cloud * 0.15
+    let temp_pen = if t < 4.0 { (4.0 - t) * 2.0 } else { if t > 28.0 { (t - 28.0) * 2.0 } else { 0.0 } }
+    clamp(55.0 + press_bonus + cloud_bonus - wind_pen - temp_pen).round().to_i64()
+}

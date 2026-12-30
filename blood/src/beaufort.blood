@@ -1,0 +1,41 @@
+namespace wx.beaufort
+
+// Beaufort scale from wind speed in km/h.
+pub fn number(kmh: f64) -> u64 {
+    if kmh < 1.0 { return 0 }
+    if kmh < 6.0 { return 1 }
+    if kmh < 12.0 { return 2 }
+    if kmh < 20.0 { return 3 }
+    if kmh < 29.0 { return 4 }
+    if kmh < 39.0 { return 5 }
+    if kmh < 50.0 { return 6 }
+    if kmh < 62.0 { return 7 }
+    if kmh < 75.0 { return 8 }
+    if kmh < 89.0 { return 9 }
+    if kmh < 103.0 { return 10 }
+    if kmh < 118.0 { return 11 }
+    12
+}
+
+pub fn name(n: u64) -> str {
+    match n {
+        0 => "Calm"
+        1 => "Light air"
+        2 => "Light breeze"
+        3 => "Gentle breeze"
+        4 => "Moderate breeze"
+        5 => "Fresh breeze"
+        6 => "Strong breeze"
+        7 => "Near gale"
+        8 => "Gale"
+        9 => "Strong gale"
+        10 => "Storm"
+        11 => "Violent storm"
+        _ => "Hurricane force"
+    }
+}
+
+pub fn text(kmh: f64) -> str {
+    let n = number(kmh)
+    "Force ${n} · ${name(n)}"
+}

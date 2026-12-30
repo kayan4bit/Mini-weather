@@ -44,8 +44,6 @@ pub struct State {
     place_err: str = ""
     air: str = ""
     aqi: i64 = -1
-    sunrise: str = ""
-    sunset: str = ""
 }
 
 @derive(Eq, std.Json)
@@ -76,14 +74,14 @@ struct AirOut { current: AirCur }
 @derive(std.Json)
 struct AirCur { us_aqi: f64 }
 
-const BG: native.Color = native.rgb(0x070405)
-const CARD: native.Color = native.rgb(0x140B0F)
-const CARD2: native.Color = native.rgb(0x1E1013)
-const BLOOD: native.Color = native.rgb(0xE11D48)
-const ROSE: native.Color = native.rgb(0xF43F5E)
-const TEXT: native.Color = native.rgb(0xFBEAEE)
-const DIM: native.Color = native.rgb(0xB89AA3)
-const AMBER: native.Color = native.rgb(0xFBBF24)
+const BG: native.Color = native.rgb(0x000000)
+const CARD: native.Color = native.rgb(0x0B0B0B)
+const CARD2: native.Color = native.rgb(0x1F1F1F)
+const BLOOD: native.Color = native.rgb(0xD71921)
+const ROSE: native.Color = native.rgb(0xFF3B30)
+const TEXT: native.Color = native.rgb(0xF5F5F2)
+const DIM: native.Color = native.rgb(0x8A8A86)
+const AMBER: native.Color = native.rgb(0xFFB000)
 
 const BTN: native.Style = native.Style { padding_y: 16.0, radius: 16.0, background: BLOOD, color: native.WHITE, font_size: 17.0, weight: .Semibold, press_scale: 0.97 }
 const BTN2: native.Style = native.Style { padding_y: 14.0, padding_x: 16.0, radius: 14.0, background: CARD2, color: TEXT, font_size: 15.0, weight: .Semibold, press_scale: 0.97 }
@@ -227,8 +225,6 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             if s.stage == "ready" {
                 s.stage = "fetching"
                 s.notice = ""
-                s.aqi = -1
-                s.air = ""
             }
         }
         .Loaded(ok, body) => {
@@ -255,11 +251,6 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                         s.aqi = -1
                         s.air = ""
                         s.updated = wx.chrono.hhmm_of(cur.time).clone()
-                        if b.daily.len() > 0 {
-                            let d0 = b.daily[0]
-                            if d0.sunrise.len() >= 16 { s.sunrise = wx.chrono.hhmm_of(d0.sunrise).clone() }
-                            if d0.sunset.len() >= 16 { s.sunset = wx.chrono.hhmm_of(d0.sunset).clone() }
-                        }
                         s.today = wx.chrono.date_of(cur.time).clone()
                         let now_s = cur.time.clone()
 
@@ -482,13 +473,9 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
                     v.text("cond", wx.icon.desc(s.code), native.Style { font_size: 13.0, color: ROSE })
                 }
                 v.text("temp", "${s.temp}°", native.Style { font_size: 84.0, weight: .Bold, color: TEXT, tabular: true })
-                v.text("feels", "Feels like ${s.feels}°  ·  Wind ${s.wind} km/h  ·  Humidity ${s.humidity}%  ·  Rain ${wx.fmt.fixed(s.precip, 1)} mm", native.Style { font_size: 14.0, color: DIM })
-                if s.sunrise.len() > 0 && s.sunset.len() > 0 {
-                    v.row("sun", native.Style { gap: 8.0, align: .Center, padding_top: 4.0 }) { v =>
-                        v.text("sunl", "Sun", native.Style { font_size: 13.0, color: DIM })
-                        v.text("sunv", "Rise ${s.sunrise} · Set ${s.sunset}", native.Style { font_size: 14.0, weight: .Semibold, color: TEXT })
-                    }
-                }
+                v.text("feels", "Feels ${s.feels}°  ·  Dew ${wx.dew.dew_point(s.temp.to_f64(), s.humidity.to_f64()).round().to_i64()}°  ·  ${wx.beaufort.text(s.wind.to_f64())}", native.Style { font_size: 13.0, color: DIM })
+                v.text("dots", "Humidity ${wx.dot.pct(s.humidity.to_f64(), 10)}  ·  Rain ${wx.fmt.fixed(s.precip, 1)} mm", native.Style { font_size: 13.0, color: DIM })
+                v.text("mood", wx.mood.label(s.code, s.temp.to_f64(), s.is_day), native.Style { font_size: 13.0, color: TEXT })
                 v.text("updated", "Updated ${s.updated} local time · Source: Open-Meteo (CC-BY 4.0)", native.Style { font_size: 12.0, color: DIM })
                 if s.aqi >= 0 {
                     v.row("air", native.Style { gap: 8.0, align: .Center, padding_top: 4.0 }) { v =>
@@ -597,9 +584,9 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
 
     v.col("app", native.Style { flex: 1.0, background: BG, padding_top: v.env.top, padding_bottom: v.env.bottom }) { v =>
         v.row("header", native.Style { padding_x: 18.0, padding_y: 12.0, align: .Center, justify: .Between }) { v =>
-            v.text("title", "BloodyWeather", native.Style { font_size: 24.0, weight: .Bold, color: ROSE })
+            v.text("title", "BloodyWeather", native.Style { font_size: 22.0, weight: .Bold, color: TEXT, letter_spacing: 2.0 })
             if s.stage == "ready" || s.stage == "fetching" {
-                v.text("live", "LIVE · OPEN DATA", native.Style { font_size: 11.0, weight: .Semibold, color: DIM, letter_spacing: 1.2 })
+                v.text("live", "● LIVE · OPEN DATA", native.Style { font_size: 11.0, weight: .Semibold, color: ROSE, letter_spacing: 1.2 })
             }
         }
         if s.stage == "welcome" {

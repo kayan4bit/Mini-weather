@@ -665,3 +665,46 @@ pub fn wx_geo_short(inp: [u8], mut out: [u8]) -> i32 {
     let text = std.text.from_utf8_slice(inp) ?? return -2
     write_out(mut out, wx.geo.short_country(text))
 }
+
+@derive(std.Json)
+struct LabIn { t: f64, rh: f64, wind: f64, pop: f64, uv: f64, cloud: f64, vis: f64, delta: f64, code: u64, is_day: u64 }
+
+@derive(std.Json)
+struct LabOut {
+    dew: i64, wet: i64, humidex: i64, hband: str, bft: u64, bname: str, sector: str,
+    vband: str, ptrend: str, phint: str, uvband: str, burn: i64, uvadvice: str, water: i64,
+    run: i64, runlabel: str, cycle: i64, star: i64, starch: str, dry: i64, drylabel: str,
+    sleep: str, pollen: u64, pollenlabel: str, painth: i64, fish: i64, mood: str, dots: str,
+}
+
+@export("wx_lab")
+pub fn wx_lab(inp: [u8], mut out: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(inp) ?? return -2
+    let q = match (try std.json.decode<LabIn>(text)) { .Ok(v) => v, .Err(_) => return -2 }
+    let hu = wx.humidex.humidex(q.t, q.rh)
+    let bft = wx.beaufort.number(q.wind)
+    let rs = wx.run.score(q.t, q.wind, q.pop)
+    let st = wx.stargaze.score(q.cloud, q.rh, 0.0, q.vis)
+    let ld = wx.laundry.score(q.rh, q.wind, q.cloud, q.pop)
+    let pr: u64 = wx.pollen.risk(q.t, q.wind, q.rh, q.pop)
+    let o = LabOut {
+        dew: wx.dew.dew_point(q.t, q.rh).round().to_i64(),
+        wet: wx.wetbulb.wet_bulb(q.t, q.rh).round().to_i64(),
+        humidex: hu.round().to_i64(), hband: wx.humidex.band(hu),
+        bft, bname: wx.beaufort.name(bft), sector: wx.windrose.sector(q.delta),
+        vband: wx.vis.band(q.vis), ptrend: wx.pressure.label(q.delta), phint: wx.pressure.hint(q.delta),
+        uvband: wx.uv.band(q.uv), burn: wx.uv.burn_minutes(q.uv), uvadvice: wx.uv.advice(q.uv),
+        water: wx.hydrate.per_hour(q.t, q.rh, false),
+        run: rs, runlabel: wx.run.label(rs),
+        cycle: wx.cycle.score(q.t, q.wind, q.pop, q.vis),
+        star: st, starch: wx.stargaze.label(st),
+        dry: ld, drylabel: wx.laundry.label(ld),
+        sleep: wx.sleep.band(q.t, q.rh),
+        pollen: pr, pollenlabel: wx.pollen.label(pr),
+        painth: wx.paint.dry_hours(q.t, q.rh, q.wind),
+        fish: wx.fishing.score(q.wind, q.delta, q.cloud, q.t),
+        mood: wx.mood.label(q.code, q.t, q.is_day != 0),
+        dots: wx.dot.bar(q.rh, 8),
+    }
+    write_out(mut out, std.json.encode(o))
+}

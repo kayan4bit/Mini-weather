@@ -41,7 +41,7 @@ export async function engine() {
 }
 
 /** Pinned SHA-256 of blood/wx.wasm: the engine is verified before it runs. */
-export const ENGINE_SHA256 = 'fed9db89f9c3995647e74d03ea5b8df65f3dba62d12c1c9d38bb70a8d02507d8';
+export const ENGINE_SHA256 = '3ae7435c1b20a17106f53a021b8e96789c523688d04cf84585719c3d0cec1827';
 async function verifyEngine(bytes) {
     if (typeof crypto === 'undefined' || !crypto.subtle) return;
     const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
@@ -673,6 +673,7 @@ export function geoSearchBlood(jsonText) { return callJsonText('wx_geo_search', 
 export function geoReverseBlood(jsonText) { return callJsonText('wx_geo_reverse', String(jsonText ?? '')); }
 export function geoIpBlood(jsonText) { return callJsonText('wx_geo_ip', String(jsonText ?? '')); }
 export function shortCountryBlood(name) { return callJsonText('wx_geo_short', String(name ?? '')); }
+export function labBlood(q) { return JSON.parse(callJsonText('wx_lab', JSON.stringify(q || {}))); }
 
 /** Synchronous astronomy (subsolar point + moon phase), engine already loaded. */
 export function astroSync(unixMs) {

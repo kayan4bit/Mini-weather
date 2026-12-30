@@ -1,6 +1,6 @@
 Package {
     name: "wx"
-    version: "0.3.0"
+    version: "0.4.0"
     entry: "wx.bridge"
-    ffi: Ffi { symbols: ["wx_normalize", "wx_insights", "wx_garden", "wx_roast", "wx_astro", "wx_rand", "wx_hash", "wx_met", "wx_wttr", "wx_nws", "wx_nws_alerts", "wx_advisories", "wx_windows", "wx_briefing", "wx_uv_band", "wx_aqi_band", "wx_feels_expl", "wx_outfit", "wx_best_days", "wx_hour_score", "wx_temp_value", "wx_temp_str", "wx_temp_u_str", "wx_temp_range_str", "wx_wind_parts", "wx_precip_parts", "wx_pressure_parts", "wx_compass", "wx_time12to24", "wx_clock12", "wx_clock24", "wx_loc_wall", "wx_loc_minutes", "wx_day_diff", "wx_wind_chill", "wx_heat_index", "wx_feels_causes", "wx_sun_times", "wx_icon_key", "wx_icon_svg", "wx_icon_desc", "wx_intent", "wx_geo_place", "wx_geo_search", "wx_geo_reverse", "wx_geo_ip", "wx_geo_short"] }
+    ffi: Ffi { symbols: ["wx_normalize", "wx_insights", "wx_garden", "wx_roast", "wx_astro", "wx_rand", "wx_hash", "wx_met", "wx_wttr", "wx_nws", "wx_nws_alerts", "wx_advisories", "wx_windows", "wx_briefing", "wx_uv_band", "wx_aqi_band", "wx_feels_expl", "wx_outfit", "wx_best_days", "wx_hour_score", "wx_temp_value", "wx_temp_str", "wx_temp_u_str", "wx_temp_range_str", "wx_wind_parts", "wx_precip_parts", "wx_pressure_parts", "wx_compass", "wx_time12to24", "wx_clock12", "wx_clock24", "wx_loc_wall", "wx_loc_minutes", "wx_day_diff", "wx_wind_chill", "wx_heat_index", "wx_feels_causes", "wx_sun_times", "wx_icon_key", "wx_icon_svg", "wx_icon_desc", "wx_intent", "wx_geo_place", "wx_geo_search", "wx_geo_reverse", "wx_geo_ip", "wx_geo_short", "wx_lab"] }
 }

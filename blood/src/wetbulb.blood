@@ -1,0 +1,11 @@
+namespace wx.wetbulb
+
+// Fast wet-bulb estimate. Useful for heat-stress hints, not for science.
+pub fn wet_bulb(t: f64, rh: f64) -> f64 {
+    let h = if rh < 1.0 { 1.0 } else { if rh > 100.0 { 100.0 } else { rh } }
+    t - (100.0 - h) / 20.0
+}
+
+pub fn sticky(t: f64, rh: f64) -> bool {
+    wet_bulb(t, rh) >= 24.0
+}

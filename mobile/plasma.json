@@ -1,5 +1,5 @@
 {
-  "version": "2.0.0",
+  "version": "3.0.0",
   "build": 3,
   "permissions": {
     "location": "BloodyWeather uses your location to fetch the live forecast for where you are. Coordinates go only to Open-Meteo.",

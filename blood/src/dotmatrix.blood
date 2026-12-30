@@ -1,0 +1,26 @@
+namespace wx.dot
+
+// Nothing-style dot-matrix helpers: filled and hollow dots.
+pub fn dots(value: f64, max: f64, cells: u64) -> str {
+    if cells == 0 { return "" }
+    let m = if max <= 0.0 { 1.0 } else { max }
+    let ratio = value / m
+    let clamped = if ratio < 0.0 { 0.0 } else { if ratio > 1.0 { 1.0 } else { ratio } }
+    let filled = (clamped * cells.to_f64() + 0.5).to_i64()
+    let n: i64 = if filled < 0 { 0 } else { if filled > cells.to_i64() { cells.to_i64() } else { filled } }
+    let out = ""
+    loop (i: u64 = 0) {
+        if i >= cells { break }
+        if i.to_i64() < n { out.push("●") } else { out.push("○") }
+        continue(i + 1)
+    }
+    out
+}
+
+pub fn bar(pct: f64, cells: u64) -> str {
+    dots(pct, 100.0, cells)
+}
+
+pub fn pct(pct: f64, cells: u64) -> str {
+    "${dots(pct, 100.0, cells)} ${pct.round().to_i64()}%"
+}

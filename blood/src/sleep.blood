@@ -1,0 +1,13 @@
+namespace wx.sleep
+
+pub fn band(t: f64, rh: f64) -> str {
+    if t < 14.0 { return "Cool. Add a blanket." }
+    if t > 26.0 { return "Warm. Open a window." }
+    if rh > 75.0 { return "Muggy. Use a fan." }
+    if rh < 25.0 { return "Dry air. Drink water." }
+    "Good sleeping weather"
+}
+
+pub fn open_window(t: f64, rh: f64) -> bool {
+    t >= 16.0 && t <= 24.0 && rh < 70.0
+}

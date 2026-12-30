@@ -1,0 +1,18 @@
+namespace wx.air
+
+pub fn band(aqi: f64) -> str {
+    if aqi <= 50.0 { return "Good" }
+    if aqi <= 100.0 { return "Moderate" }
+    if aqi <= 150.0 { return "Sensitive groups" }
+    if aqi <= 200.0 { return "Unhealthy" }
+    if aqi <= 300.0 { return "Very unhealthy" }
+    "Hazardous"
+}
+
+pub fn advice(aqi: f64) -> str {
+    if aqi <= 50.0 { return "Air is clean. Go outside." }
+    if aqi <= 100.0 { return "Most people are fine." }
+    if aqi <= 150.0 { return "Sensitive people should shorten outdoor exercise." }
+    if aqi <= 200.0 { return "Reduce outdoor exercise." }
+    "Stay indoors and close windows."
+}

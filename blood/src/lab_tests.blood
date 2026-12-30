@@ -1,0 +1,144 @@
+namespace wx.lab.tests
+
+test "dew point: saturated air equals temperature" {
+    assert wx.dew.dew_point(20.0, 100.0) == 20.0
+    assert wx.dew.dew_point(20.0, 50.0) == 10.0
+    assert wx.dew.spread(20.0, 50.0) == 10.0
+    assert wx.dew.frost_point(0.0, 100.0) == -2.0
+    assert wx.dew.dew_point(10.0, 0.0) < wx.dew.dew_point(10.0, 50.0)
+}
+
+test "wet bulb and stickiness" {
+    assert wx.wetbulb.wet_bulb(30.0, 100.0) == 30.0
+    assert wx.wetbulb.wet_bulb(30.0, 50.0) == 27.5
+    assert wx.wetbulb.sticky(28.0, 90.0)
+    assert !wx.wetbulb.sticky(20.0, 50.0)
+}
+
+test "humidex rises with heat and humidity" {
+    assert wx.humidex.humidex(25.0, 50.0) > 25.0
+    assert wx.humidex.humidex(30.0, 80.0) > wx.humidex.humidex(25.0, 80.0)
+    assert wx.humidex.humidex(30.0, 80.0) > wx.humidex.humidex(30.0, 40.0)
+    assert wx.humidex.band(25.0) == "Comfortable"
+    assert wx.humidex.band(33.0) == "Noticeable"
+    assert wx.humidex.band(37.0) == "Uncomfortable"
+    assert wx.humidex.band(42.0) == "Difficult"
+    assert wx.humidex.band(50.0) == "Dangerous"
+}
+
+test "beaufort scale and text" {
+    assert wx.beaufort.number(0.5) == 0
+    assert wx.beaufort.number(8.0) == 2
+    assert wx.beaufort.number(30.0) == 5
+    assert wx.beaufort.number(130.0) == 12
+    assert wx.beaufort.name(0) == "Calm"
+    assert wx.beaufort.name(8) == "Gale"
+    assert wx.beaufort.name(12) == "Hurricane force"
+    assert wx.beaufort.text(8.0) == "Force 2 · Light breeze"
+}
+
+test "wind rose sectors and arrows" {
+    assert wx.windrose.sector(0.0) == "N"
+    assert wx.windrose.sector(90.0) == "E"
+    assert wx.windrose.sector(200.0) == "S"
+    assert wx.windrose.sector(350.0) == "N"
+    assert wx.windrose.arrow(0.0) == "↑"
+    assert wx.windrose.arrow(180.0) == "↓"
+}
+
+test "visibility and pressure trend bands" {
+    assert wx.vis.band(25.0) == "Crystal clear"
+    assert wx.vis.band(12.0) == "Clear"
+    assert wx.vis.band(6.0) == "Good"
+    assert wx.vis.band(2.0) == "Haze"
+    assert wx.vis.band(0.5) == "Mist"
+    assert wx.vis.band(0.1) == "Fog"
+    assert wx.vis.low(3.9)
+    assert !wx.vis.low(4.0)
+    assert wx.pressure.label(4.0) == "Rising fast"
+    assert wx.pressure.label(2.0) == "Rising"
+    assert wx.pressure.label(0.0) == "Steady"
+    assert wx.pressure.label(-2.0) == "Falling"
+    assert wx.pressure.label(-4.0) == "Falling fast"
+    assert wx.pressure.hint(-2.0).contains("Rain")
+}
+
+test "uv band, burn time and advice" {
+    assert wx.uv.band(0.5) == "Low"
+    assert wx.uv.band(4.0) == "Moderate"
+    assert wx.uv.band(7.0) == "High"
+    assert wx.uv.band(9.0) == "Very high"
+    assert wx.uv.band(12.0) == "Extreme"
+    assert wx.uv.burn_minutes(0.0) == 0
+    assert wx.uv.burn_minutes(10.0) == 20
+    assert wx.uv.advice(1.0) == "No protection needed."
+    assert wx.uv.advice(10.0).contains("Avoid")
+}
+
+test "air quality bands and advice" {
+    assert wx.air.band(30.0) == "Good"
+    assert wx.air.band(80.0) == "Moderate"
+    assert wx.air.band(120.0) == "Sensitive groups"
+    assert wx.air.band(170.0) == "Unhealthy"
+    assert wx.air.band(250.0) == "Very unhealthy"
+    assert wx.air.band(400.0) == "Hazardous"
+    assert wx.air.advice(20.0).contains("clean")
+    assert wx.air.advice(300.0).contains("indoors")
+}
+
+test "hydration, run and cycle scores" {
+    assert wx.hydrate.per_hour(32.0, 80.0, true) == 900
+    assert wx.hydrate.per_hour(10.0, 30.0, false) == 150
+    assert wx.run.score(15.0, 5.0, 0.0) == 100
+    assert wx.run.score(15.0, 5.0, 100.0) < 50
+    assert wx.run.label(90) == "Great for a run"
+    assert wx.run.label(70) == "Good for a run"
+    assert wx.run.label(50) == "Short run only"
+    assert wx.run.label(20) == "Better inside today"
+    assert wx.cycle.score(15.0, 5.0, 0.0, 20.0) == 100
+    assert wx.cycle.score(15.0, 60.0, 100.0, 1.0) < 20
+}
+
+test "stargazing, laundry and sleep" {
+    assert wx.stargaze.score(0.0, 30.0, 0.0, 30.0) == 100
+    assert wx.stargaze.score(100.0, 90.0, 1.0, 2.0) == 0
+    assert wx.stargaze.label(80) == "Clear skies for stars"
+    assert wx.stargaze.label(10) == "Cloudy night"
+    assert wx.laundry.score(30.0, 20.0, 10.0, 0.0) == 77
+    assert wx.laundry.score(95.0, 0.0, 100.0, 100.0) == 0
+    assert wx.laundry.label(80) == "Great drying day"
+    assert wx.sleep.band(10.0, 50.0).contains("blanket")
+    assert wx.sleep.band(30.0, 50.0).contains("window")
+    assert wx.sleep.band(22.0, 90.0).contains("Muggy")
+    assert wx.sleep.band(22.0, 15.0).contains("Dry")
+    assert wx.sleep.band(22.0, 45.0) == "Good sleeping weather"
+    assert wx.sleep.open_window(20.0, 50.0)
+    assert !wx.sleep.open_window(30.0, 50.0)
+}
+
+test "pollen, paint and fishing" {
+    assert wx.pollen.risk(20.0, 20.0, 40.0, 0.0) == 3
+    assert wx.pollen.risk(20.0, 20.0, 40.0, 80.0) == 1
+    assert wx.pollen.risk(5.0, 2.0, 90.0, 0.0) == 0
+    assert wx.pollen.label(3) == "High"
+    assert wx.pollen.label(0) == "Low"
+    assert wx.paint.dry_hours(25.0, 40.0, 20.0) < wx.paint.dry_hours(10.0, 90.0, 0.0)
+    assert wx.paint.dry_hours(-30.0, 99.0, 0.0) > 10
+    assert wx.paint.ok(20.0, 50.0, 10.0)
+    assert !wx.paint.ok(2.0, 50.0, 10.0)
+    assert wx.fishing.score(5.0, -2.0, 80.0, 18.0) > wx.fishing.score(50.0, 2.0, 0.0, 38.0)
+}
+
+test "mood labels and dot matrix" {
+    assert wx.mood.label(96, 20.0, true).contains("Thunder")
+    assert wx.mood.label(73, -2.0, true) == "Snow day"
+    assert wx.mood.label(61, 12.0, true) == "Rainy mood"
+    assert wx.mood.label(0, 12.0, false) == "Quiet night"
+    assert wx.mood.label(0, 30.0, true) == "Hot and bright"
+    assert wx.mood.label(0, 0.0, true) == "Crisp and cold"
+    assert wx.dot.dots(0.0, 100.0, 5) == "○○○○○"
+    assert wx.dot.dots(100.0, 100.0, 5) == "●●●●●"
+    assert wx.dot.dots(50.0, 100.0, 4).len() == 12
+    assert wx.dot.bar(60.0, 5).contains("●")
+    assert wx.dot.pct(50.0, 4).contains("50%")
+}

@@ -1,0 +1,24 @@
+namespace wx.pollen
+
+// 0..3 pollen risk from temperature, wind, humidity and rain chance.
+pub fn risk(t: f64, wind: f64, rh: f64, pop: f64) -> u64 {
+    let warm: u64 = if t >= 15.0 { 1 } else { 0 }
+    let windy: u64 = if wind >= 15.0 { 1 } else { 0 }
+    let dry: u64 = if rh <= 60.0 { 1 } else { 0 }
+    let wet: u64 = if pop >= 60.0 { 1 } else { 0 }
+    if wet == 1 { return 1 }
+    let r: u64 = warm + windy + dry
+    if r >= 3 { return 3 }
+    if r == 2 { return 2 }
+    if r == 1 && warm == 1 { return 1 }
+    0
+}
+
+pub fn label(r: u64) -> str {
+    match r {
+        0 => "Low"
+        1 => "Low"
+        2 => "Medium"
+        _ => "High"
+    }
+}

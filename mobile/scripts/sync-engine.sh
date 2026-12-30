@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p src/engine
-for f in providers geo wmo astro feels insights chrono units fmt icons assistant metno nws wttr roast garden; do
+for f in air assistant astro beaufort chrono cycle dew dotmatrix feels fishing fmt garden geo humidex hydrate icons insights laundry metno mood nws paint pollen pressure_trend providers roast run sleep stargaze units uv visibility wetbulb windrose wmo wttr; do
   cp "../blood/src/$f.blood" "src/engine/$f.blood"
 done
 echo "engine synced ($(ls src/engine | wc -l) files)"

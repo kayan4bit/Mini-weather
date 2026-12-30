@@ -1,0 +1,15 @@
+namespace wx.dew
+
+// Quick dew point estimate (Magnus-style linear approximation, good to about 1 °C).
+pub fn dew_point(t: f64, rh: f64) -> f64 {
+    let h = if rh < 1.0 { 1.0 } else { if rh > 100.0 { 100.0 } else { rh } }
+    t - (100.0 - h) / 5.0
+}
+
+pub fn frost_point(t: f64, rh: f64) -> f64 {
+    dew_point(t, rh) - 2.0
+}
+
+pub fn spread(t: f64, rh: f64) -> f64 {
+    t - dew_point(t, rh)
+}
