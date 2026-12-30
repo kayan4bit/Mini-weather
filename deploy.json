@@ -1,12 +1,12 @@
 {
- "entrypoint": "freebuff-worker.js",
+ "entrypoint": "dist/freebuff-worker.js",
  "compatibilityDate": "2025-01-01",
- "assetsDirectory": ".",
+ "assetsDirectory": "dist",
  "modules": [
   {
    "name": "freebuff-worker.js",
    "type": "es_module",
-   "path": "freebuff-worker.js"
+   "path": "dist/freebuff-worker.js"
   }
  ]
 }
