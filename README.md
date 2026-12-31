@@ -15,16 +15,21 @@ code on the website and on Android is **Blood**, built with **Blood Native**.
 
 ## Why it is fast
 - One WebAssembly file and one small runtime file. Nothing else loads.
-- Measured on the preview build: `runtime.js` 28 KB and `app.wasm` 289 KB over
-  the wire (gzip), HTML complete in 0.85 s, first screen with live Berlin data
-  in about 1.4 s on a cold load in the test browser.
+- `app.wasm` is shrunk with `wasm-opt -Oz` at build time: 865 KB raw, 294 KB
+  gzipped. The runtime is 90 KB raw, 25 KB gzipped.
+- Every asset name carries a content hash, so the browser keeps it forever
+  (`Cache-Control: immutable`). A new build changes the hash and the URL.
+- `runtime.js` is module-preloaded and `app.wasm` is preloaded while the HTML
+  parses, so both download at once.
+- Air quality loads beside the forecast, not after it (one less round trip).
 - No 3D globe, no map tiles, no icon fonts, no client-side framework. Views are
   drawn by Blood Native straight to the DOM.
 
 ## Security and privacy
 - Strict Content-Security-Policy in both the HTML meta tag and the worker
-  header: `default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, no
-  inline scripts, no remote scripts.
+  header: `default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`,
+  `script-src-attr 'none'`, `frame-src 'none'`, `upgrade-insecure-requests`.
+  No inline scripts, no inline event handlers, no remote scripts.
 - `connect-src` allows only `'self'` and the four provider hosts:
   `api.open-meteo.com`, `air-quality-api.open-meteo.com`,
   `geocoding-api.open-meteo.com`, `ipwho.is`.
@@ -57,7 +62,7 @@ web/
 ```
 The site has five tabs, drawn by Blood Native from Blood state:
 
-- **Now** — city search, hero (temperature, feels-like cause, high/low, UV,
+- **Now** — city search, popular city chips (one tap), hero (temperature, feels-like cause, high/low, UV,
   sunrise/sunset, humidity dots, cloud, air quality), six reading tiles
   (wind, humidity, pressure with 3-hour trend, UV, visibility, rain chance),
   advisories, Refresh, Share and Copy buttons, Save this place.

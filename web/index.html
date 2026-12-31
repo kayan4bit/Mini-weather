@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-version="__VERSION__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -8,15 +8,17 @@
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#000000">
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.open-meteo.com https://air-quality-api.open-meteo.com https://geocoding-api.open-meteo.com https://ipwho.is; worker-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
-<link rel="stylesheet" href="blood-native.css">
-<link rel="stylesheet" href="site.css">
+<link rel="icon" href="favicon.__FAVICON_HASH__.svg" type="image/svg+xml">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.open-meteo.com https://air-quality-api.open-meteo.com https://geocoding-api.open-meteo.com https://ipwho.is; worker-src 'none'; manifest-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests">
+<link rel="modulepreload" href="runtime.__RUNTIME_HASH__.js">
+<link rel="preload" href="app.wasm?__VERSION__" as="fetch" type="application/wasm" crossorigin="anonymous">
+<link rel="stylesheet" href="blood-native.__BNCSS_HASH__.css">
+<link rel="stylesheet" href="site.__SITE_HASH__.css">
 </head>
 <body>
 <div id="phone"><div id="app"></div><div id="problem" hidden><b></b><pre></pre></div></div>
 <div id="announced" aria-live="polite"></div>
 <script type="application/json" id="pictures">[]</script>
-<script type="module" src="runtime.js"></script>
+<script type="module" src="runtime.__RUNTIME_HASH__.js"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@
 ## Layout
 - `blood/` — the shared Blood engine, 52 files, namespace `wx.*`. 71 engine tests.
 - `web/` — the all-Blood website as a Blood Native project.
-  - `web/src/main.blood` — state, update, views and 12 app tests.
+  - `web/src/main.blood` — state, update, views and 13 app tests.
   - `web/src/engine/` — 36 engine modules copied from `blood/src` by
     `web/scripts/sync-engine.sh` (same copy as the Android app).
   - `web/index.html`, `web/blood-native.css`, `web/site.css`, `web/favicon.svg`
@@ -11,7 +11,9 @@
   - `web/worker.js` — deploy plumbing only: serves the six files in `dist/`
     with security headers. It contains no app logic.
   - `web/scripts/build-web.sh` — syncs the engine, runs
-    `blood-native export --project web dist`, and adds the shell files.
+    `blood-native export --project web dist`, shrinks `app.wasm` with
+    `wasm-opt -Oz`, adds content hashes to asset names and `index.html`, and
+    adds the shell files.
 - `mobile/` — the Blood Native Android app (`src/main.blood`, 921 lines) and
   the APK builds. Version 5.0.0, build 6 (versionCode 6).
 
@@ -34,29 +36,43 @@ Web app test list: welcome brand + saved place restore, real Open-Meteo
 geocoding shape + save, bad payload error + retry, failed refresh keeps the
 last forecast, approximate IP opt-in, failing IP service message, save/open/
 remove place, corrupt saved record ignored, erase confirm + forget, share and
-copy briefing, units and theme persist, tabs (hours, days, lab).
+copy briefing, units and theme persist, tabs (hours, days, lab), popular city
+chips start a search in one tap.
 
-## v5.0.0 website build
-- `dist/app.wasm` — the Blood app compiled to WebAssembly (~912 KB raw,
-  289 KB over the wire with gzip).
-- `dist/runtime.js` — Blood Native web runtime (89 KB raw, 28 KB over the wire).
-- `dist/index.html`, `dist/blood-native.css`, `dist/site.css`,
-  `dist/favicon.svg`, `dist/freebuff-worker.js`.
-- Full screen build: `runtime.js` 323 ms, `app.wasm` 389 ms in the cold-load
-  test over the preview proxy; DOM complete 854 ms; live Berlin weather on
-  screen about 1.4 s after navigation start.
+## v5.0.0 website build (hardened and faster)
+- `dist/app.wasm` — Blood compiled to WebAssembly, shrunk by `wasm-opt -Oz`:
+  864,918 bytes raw, 293,989 bytes gzip (was 912,037 / 307,345).
+- `dist/runtime.<hash>.js` — Blood Native web runtime: 89,700 bytes raw,
+  24,752 bytes gzip.
+- Content-hashed names for runtime, styles and favicon; `data-version` on
+  `<html>` points the runtime at `app.wasm?<hash>`. The worker sends
+  `Cache-Control: public, max-age=31536000, immutable` for all of them and
+  `no-cache` only for `index.html`.
+- `<link rel="modulepreload">` for the runtime and `<link rel="preload"
+  as="fetch" crossorigin="anonymous">` for `app.wasm`; one wasm download only
+  (checked in the browser network log).
+- Air quality now loads at the same time as the forecast (`stage == fetching`).
+  Measured in the browser: both requests start in the same millisecond, one
+  round trip less than before.
+- Welcome screen shows "Popular cities" chips: London, New York, Tokyo, Paris.
 - CSP (meta + header): `default-src 'self'; script-src 'self'
-  'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
-  font-src 'self'; connect-src 'self' https://api.open-meteo.com
-  https://air-quality-api.open-meteo.com https://geocoding-api.open-meteo.com
-  https://ipwho.is; worker-src 'none'; manifest-src 'none'; object-src 'none';
-  base-uri 'none'; form-action 'none'; frame-ancestors 'none'`.
-- Worker also sends HSTS, COOP, CORP, `X-Frame-Options: DENY`, `nosniff`,
-  `Referrer-Policy: no-referrer`, `X-Permitted-Cross-Domain-Policies: none` and
-  `Permissions-Policy` with geolocation/camera/microphone/payment/usb off.
-- Only paths served: `/`, `/index.html`, `/app.wasm`, `/runtime.js`,
-  `/blood-native.css`, `/site.css`, `/favicon.svg`. Everything else is 404.
-- Site: <https://bloodyweather.freebuff.site>
+  'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self'
+  'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'
+  https://api.open-meteo.com https://air-quality-api.open-meteo.com
+  https://geocoding-api.open-meteo.com https://ipwho.is; worker-src 'none';
+  manifest-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none';
+  form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests`.
+- Worker also sends HSTS, COOP, CORP, `X-Frame-Options: DENY`,
+  `X-XSS-Protection: 0`, `nosniff`, `Referrer-Policy: no-referrer`,
+  `X-Permitted-Cross-Domain-Policies: none` and `Permissions-Policy` with
+  geolocation/camera/microphone/payment/usb/interest-cohort off. It returns 405
+  with `Allow: GET, HEAD` for other methods and 404 for any other path.
+- Files served: `/`, `/index.html`, `/app.wasm`, and hashed names
+  `/runtime.<12hex>.js`, `/blood-native.<12hex>.css`, `/site.<12hex>.css`,
+  `/favicon.<12hex>.svg`.
+- Site: <https://bloodyweather.freebuff.site>. Production check in Chromium: welcome
+  on screen 0.47 s after navigation with the assets in browser cache; forecast
+  and air quality requests started in the same millisecond; one wasm request.
 
 ## v5.0.0 Android app
 - `mobile/build/BloodyWeather-5.0.0.apk` —

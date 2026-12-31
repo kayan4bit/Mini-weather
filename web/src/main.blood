@@ -74,6 +74,7 @@ pub struct State {
 @derive(Eq)
 pub enum Msg {
     Query(str)
+    Quick(str)
     Search
     Searched(bool, str)
     Pick(u64)
@@ -312,6 +313,12 @@ fn add_notice(s: State, text: str) -> str {
 pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
     match move msg {
         .Query(v) => { s.place_q = v; s.place_err = "" }
+        .Quick(name) => {
+            s.place_q = name.clone()
+            s.place_err = ""
+            s.results = []
+            s.looking = true
+        }
         .Search => {
             if s.place_q.trim().len() == 0 {
                 s.place_err = "Type a city name first."
@@ -772,6 +779,10 @@ fn card_style(l: bool) -> native.Style {
     native.Style { background: card(l), radius: 2.0, padding: 16.0, gap: 8.0, border_width: 1.0, border_color: line(l) }
 }
 
+fn quickbtn(l: bool) -> native.Style {
+    native.Style { flex: 1.0, padding_y: 10.0, padding_x: 4.0, radius: 2.0, background: card2(l), color: ink(l), font_size: 12.0, weight: .Semibold, border_width: 1.0, border_color: line(l), press_scale: 0.97 }
+}
+
 fn heading(s: State, mut v: native.View<Msg>, key: str, label: str) {
     let l = s.light
     v.text(key, "● ${label}", native.Style { font_size: 11.0, weight: .Semibold, color: ROSE, letter_spacing: 1.2 })
@@ -867,6 +878,17 @@ fn draw_welcome(s: State, mut v: native.View<Msg>) {
         v.text("title", "THE WHOLE PLANET'S WEATHER, IN ONE PLACE.", native.Style { font_size: 30.0, weight: .Bold, color: ink(l), line_height: 34.0 })
         v.text("tag", "Search any city for live conditions, hourly and 7-day forecasts, air quality and a Blood weather lab. No account. No cookies. No tracking.", native.Style { font_size: 15.0, color: ink2(l), line_height: 21.0 })
         draw_search(s, mut v)
+        if s.results.len() == 0 && !s.looking {
+            v.col("quickbox", native.Style { gap: 6.0 }) { v =>
+                heading(s, mut v, "qh", "POPULAR CITIES")
+                v.row("quickrow", native.Style { gap: 6.0 }) { v =>
+                    v.button("qk0", "London", .Quick("London".clone()), quickbtn(l))
+                    v.button("qk1", "New York", .Quick("New York".clone()), quickbtn(l))
+                    v.button("qk2", "Tokyo", .Quick("Tokyo".clone()), quickbtn(l))
+                    v.button("qk3", "Paris", .Quick("Paris".clone()), quickbtn(l))
+                }
+            }
+        }
         v.col("ipbox", native.Style { gap: 6.0 }) { v =>
             v.button("ipbtn", if s.ip_wait { "Finding approximate location…" } else { "Find me by IP (approximate)" }, .LocateIp, btn2(l))
             v.text("iphint", "Off unless you tap it. One request to ipwho.is, city level only.", native.Style { font_size: 12.0, color: ink3(l) })
@@ -1187,11 +1209,12 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
     }
     if s.stage == "ready" {
         v.every("poll", 600000.0, .Refresh)
-        if s.aqi < 0 && !s.air_tried {
-            let la = coord(s.lat)
-            let lo = coord(s.lon)
-            v.fetch("air", native.Request { url: "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${la}&longitude=${lo}&current=us_aqi&timezone=auto" }) { move r => .Air(r.ok, r.body.clone()) }
-        }
+    }
+    // Air quality loads beside the forecast, not after it: one less round trip.
+    if (s.stage == "fetching" || s.stage == "ready") && s.aqi < 0 && !s.air_tried && good_coords(s.lat, s.lon) {
+        let la = coord(s.lat)
+        let lo = coord(s.lon)
+        v.fetch("air", native.Request { url: "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${la}&longitude=${lo}&current=us_aqi&timezone=auto" }) { move r => .Air(r.ok, r.body.clone()) }
     }
 
     let l = s.light
@@ -1336,6 +1359,8 @@ test "a failed refresh keeps the last forecast on screen" {
     let t = native.Test.open<State, Msg>(s, draw, on)
     t.reply("http", 200, SAMPLE)
     assert t.app.state.stage == "ready"
+    t.reply("http", 200, "{\"current\":{\"us_aqi\":42.0}}")
+    assert t.app.state.aqi == 42
     t.tap("app/page/content/actions/refresh")
     t.reply("http", 500, "offline")
     assert t.app.state.stage == "ready"
@@ -1359,4 +1384,13 @@ test "tabs show hours, week and lab content" {
     assert t.app.state.lab[0].detail.contains("Dew point")
 }
 
-
+test "popular city chips start a search in one tap" {
+    let t = native.Test.open<State, Msg>(State { tried_restore: true }, draw, on)
+    t.tap("app/page/content/welcome/quickbox/quickrow/qk0")
+    assert t.app.state.looking == true
+    assert t.app.state.place_q == "London"
+    assert t.called("http", "fetch").contains("name=London")
+    t.reply("http", 200, "{\"results\":[{\"id\":1,\"name\":\"London\",\"latitude\":51.5072,\"longitude\":-0.1276,\"country\":\"United Kingdom\",\"admin1\":\"England\"}]}")
+    assert t.app.state.results.len() == 1
+    assert t.text("app/page/content/welcome/searchwrap/results/r0") == "London, England, United Kingdom"
+}
