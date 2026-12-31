@@ -101,6 +101,7 @@ function scheduleRefresh() {
 
 async function ipFallback(reason) {
     toast(reason);
+    if (!settings.get('ipFallback')) return; // opt-in only: no IP lookup without the user's explicit choice
     try {
         const p = await ipLocate();
         if (!p) { toast(t('locate.ipFailed', 'Could not estimate your location — search for a place instead')); return; }
@@ -113,9 +114,10 @@ async function ipFallback(reason) {
 function locate() {
     if (!navigator.geolocation) { ipFallback(t('locate.unsupported', 'Geolocation is not available in this browser')); return; }
     toast(t('locate.asking', 'Requesting your position…'));
-    // The fix resolves a place name and queries the weather APIs. Only a rounded
-    // copy (≈100 m) is stored, and only with storage consent. When GPS is denied
-    // or fails, we fall back to a clearly-labelled IP-based city-level estimate.
+    // The fix resolves a place name and queries the weather APIs. Coordinates are
+    // rounded to ≈110 m before any request, and only a rounded copy is stored —
+    // only with storage consent. An IP-based city-level estimate is opt-in
+    // (settings → privacy → approximate location by IP) and clearly labelled.
     navigator.geolocation.getCurrentPosition(async (pos) => {
         const lat = pos.coords.latitude, lon = pos.coords.longitude;
         let place = { latitude: lat, longitude: lon, name: t('locate.here', 'My location'), admin1: '', country: '', label: t('locate.here', 'My location'), source: 'gps' };
@@ -123,8 +125,11 @@ function locate() {
         fav.pushRecent({ ...place, id: `${lat.toFixed(2)},${lon.toFixed(2)}` });
         loadPlace(place);
     }, (err) => {
-        if (err.code === 1) ipFallback(t('locate.denied', 'Location permission denied — trying an approximate location instead'));
-        else ipFallback(t('locate.failed', 'Could not determine your location — trying an approximate one'));
+        const reason = err.code === 1
+            ? t('locate.denied', 'Location permission denied — search for a place instead')
+            : t('locate.failed', 'Could not determine your location — search for a place instead or try again');
+        if (err.code === 1) ipFallback(reason + (settings.get('ipFallback') ? '' : ' · ' + t('locate.ipHint', 'approximate IP location is off in Settings → Privacy')));
+        else ipFallback(reason);
     }, { timeout: 10000, maximumAge: 300000, enableHighAccuracy: false });
 }
 

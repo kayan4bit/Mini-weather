@@ -49,6 +49,17 @@ export function eraseAll() {
         doomed.forEach(k => rawRemove(k));
     } catch { /* ignore */ }
 }
+/** How much BloodyWeather data sits in localStorage right now (for the privacy panel). */
+export function storageUsage() {
+    let keys = 0, bytes = 0;
+    try {
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith(PREFIX) && k !== CONSENT_KEY) { keys++; bytes += k.length + (localStorage.getItem(k)?.length || 0); }
+        }
+    } catch { /* storage blocked */ }
+    return { keys, bytes };
+}
 /** Remove every BloodyWeather key starting with `prefix` (memory + disk). */
 export function removeByPrefix(prefix) {
     const p = PREFIX + prefix;

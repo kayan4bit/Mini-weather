@@ -1,0 +1,52 @@
+name: Release APK
+
+# A real GitHub Release with the signed APK attached.
+# Runs when the app version/build changes (mobile/plasma.json) or an APK is added,
+# and can also be started by hand from the Actions tab.
+# The version comes from mobile/plasma.json: e.g. 4.1.0 → tag v4.1.0.
+on:
+  push:
+    paths:
+      - mobile/plasma.json
+      - 'mobile/build/*.apk'
+      - mobile/RELEASE_NOTES.md
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish GitHub Release with the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c "import json;print(json.load(open('mobile/plasma.json'))['version'])")
+          build=$(python3 -c "import json;print(json.load(open('mobile/plasma.json'))['build'])")
+          tag="v$version"
+          apk="mobile/build/BloodyWeather-$version.apk"
+          if [ ! -f "$apk" ]; then echo "Missing $apk"; exit 1; fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists — nothing to do."
+            exit 0
+          fi
+          sha=$(sha256sum "$apk" | cut -d' ' -f1)
+          sum="mobile/build/BloodyWeather-$version.apk.sha256"
+          echo "$sha  BloodyWeather-$version.apk" > "$sum"
+          notes="mobile/RELEASE_NOTES.md"
+          if [ -f "docs/releases/$tag.md" ]; then notes="docs/releases/$tag.md"; fi
+          gh release create "$tag" "$apk" "$sum" \
+            --target "$GITHUB_SHA" \
+            --title "BloodyWeather $version (build $build)" \
+            --notes-file "$notes"
+          echo "Published release $tag at $GITHUB_SHA"

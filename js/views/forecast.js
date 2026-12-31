@@ -144,10 +144,6 @@ function renderCalendar(w, today) {
     }
     $('.calendar', root).innerHTML = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(d => `<div class="calendar__dow">${esc(t('dow.' + d, d))}</div>`).join('') + cells.join('');
     $('[data-cal-label]', root).textContent = new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString(loc, { month: 'long', year: 'numeric' });
-    $('.cal-day__bar', root);
-    root.querySelectorAll('.cal-day__bar').forEach(b => { b.style.setProperty('--l', b.style.getPropertyValue('--l')); });
-    $('.calendar', root).style.setProperty('--x', '');
-    root.querySelectorAll('.cal-day__bar').forEach(b => { b.style.left = b.style.getPropertyValue('--l'); b.style.right = b.style.getPropertyValue('--r'); b.style.position = 'relative'; });
 }
 /** Position a day's range inside the month's overall range (left %, width %). */
 function calBarStyle(d, lo, hi) {

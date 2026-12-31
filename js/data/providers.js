@@ -63,7 +63,8 @@ export function createProvider(deps = defaultDeps) {
     /** Load everything for a location. Never throws for a single provider
      *  failure — only when NO source and NO cache can supply a bundle. */
     async function load(location, { force = false } = {}) {
-        const lat = location.latitude, lon = location.longitude;
+        // Privacy: round to 3 decimals (≈110 m) before any coordinate leaves the device.
+        const lat = Math.round(+location.latitude * 1000) / 1000, lon = Math.round(+location.longitude * 1000) / 1000;
         const now = deps.now();
         const key = locKey(lat, lon);
         const ttl = Math.max(5, settings.get('refreshMinutes') || 10) * 60000;

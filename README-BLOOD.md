@@ -15,7 +15,7 @@ The website `js/blood.js` loads `wx.wasm` and checks its SHA-256 before it runs.
 The thin JavaScript left in `js/` only touches the DOM, network and WebGL,
 which wasm cannot reach directly.
 
-Engine tests: `cd blood && blood test` — 59 tests pass.
+Engine tests: `cd blood && blood test` — 71 tests pass.
 Site tests: `node --test tests/*.test.mjs` — 68 tests pass.
 
 ## Android app (Blood Native · Plasma)
@@ -35,7 +35,7 @@ What the app does:
 - Refreshes every 10 minutes.
 - Sends coordinates only to Open-Meteo. No account, no cookies, no tracking.
 
-App tests: `blood test` inside the app workspace — 4 app tests pass.
+App tests: `blood test` inside the app workspace — 10 app tests pass.
 
 ### Build the APK
 ```bash
@@ -47,10 +47,12 @@ cd $HOME/blood-native
 ./standalone/build android <path>/mobile
 # output: .build/android/Tour.apk  (signed debug APK, arm64-v8a)
 ```
-The built APK is in `mobile/build/BloodyWeather-1.0.0.apk`.
-Package: `dev.bloodnative.plasma.bloodyweather`.
+The built APK goes to `mobile/build/BloodyWeather-4.1.0.apk` with its
+`.sha256` checksum. Package: `dev.bloodnative.plasma.bloodyweather`.
 Permissions: INTERNET, ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION,
-POST_NOTIFICATIONS.
+POST_NOTIFICATIONS. GitHub Releases are published by
+`.github/workflows/release.yml` (tag `v<version>` from `mobile/plasma.json`,
+APK + checksum attached, notes from `mobile/RELEASE_NOTES.md`).
 
 Note: the APK was built and signature-checked, but not run on a device
 or emulator here.
@@ -114,4 +116,45 @@ or emulator here.
   (`INSTALL_FAILED_NO_MATCHING_ABIS`). An arm64 image cannot run on this x86_64
   host: the Android emulator refuses arm64 guests on x86_64, and the bundled
   qemu-system-aarch64 aborts on this 3.9 GB RAM VM. The app was checked with
-  `blood check` and 4 Blood app tests, not on a live emulator.
+  `blood check` and Blood app tests, not on a live emulator.
+
+## 4.1 — privacy, security, bug fixes and a real release
+- **Android 4.1.0 (build 5, versionCode 5)**: `mobile/build/BloodyWeather-4.1.0.apk`
+  (arm64-v8a, debug-signed, dot-matrix icon).
+  APK SHA-256: `6b2b6c9a09d61e1fb2ef48098368c9069006e83bcf5f7616a9c79361b729f291`
+  GitHub Release: <https://github.com/kayan4bit/Mini-weather/releases/tag/v4.1.0>
+  - Fix: city search decodes the real Open-Meteo geocoding reply
+    (`name/latitude/longitude`, region, country) — v4.0.0 expected other keys.
+  - Fix: severe alerts use a stable key per advisory kind (no repeats/skips).
+  - Fix: air quality retries once per refresh; no duplicate AQI advisory;
+    retry keeps the chosen city.
+  - New: encrypted last place + alert switch (AES-256-GCM, Android Keystore via
+    Blood Native `secure` storage), restored on start.
+  - New: city search on welcome and error screens, "Forget saved place",
+    "Share forecast", today's high/low, UV, sunrise and sunset.
+  - UI: dot-matrix section headers, cleaner hero, privacy copy.
+  - Tests: 10 Blood app tests (saved place, corrupt record, search, retry,
+    forget, share, alerts). The APK is still not run on a device or emulator
+    (arm64 only; this x86_64 host cannot run an arm64 Android guest).
+- **Site 4.1**:
+  - Privacy: `ipFallback` is now opt-in (off by default) — with GPS denied the
+    app asks you to search and sends nothing to ipwho.is. Coordinates are
+    rounded to 3 decimals (~110 m) before every provider request. Stored
+    favorites/recents/last place are validated and trimmed; saved weather
+    cache expires after 7 days; Settings shows how much is stored and can
+    erase cached weather separately. The saved AI key is never rendered back
+    into the page.
+  - Security: worker sends Content-Security-Policy, HSTS,
+    Cross-Origin-Resource-Policy, X-Permitted-Cross-Domain-Policies and
+    blocks more private paths (`.github`, README/AUDIT/DESIGN docs, configs);
+    CSP adds `frame-ancestors 'none'`.
+  - New: Share weather (native share or clipboard) and Read briefing aloud
+    (on-device Web Speech, no network) buttons on the hero.
+  - UI fixes: light theme no longer has hard-coded black cards; widget menu
+    no longer adds a document click listener per render; welcome screen no
+    longer stacks click listeners; settings no longer crashes when the
+    Notification API is missing; forecast calendar dead code removed.
+  - Service worker cache `bloodyweather-v12-1-0`.
+- **Release workflow**: `.github/workflows/release.yml` publishes tag
+  `v<version>` and a GitHub Release with the APK and `.sha256` file whenever
+  `mobile/plasma.json`, the APK or the release notes change.

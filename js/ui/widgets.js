@@ -9,6 +9,16 @@ import { t } from '../core/i18n.js';
 import { ui } from '../icons.js';
 import { settings } from '../core/settings.js';
 
+// One document-level listener closes any open widget menu (no per-render listeners to leak).
+if (typeof document !== 'undefined') document.addEventListener('click', (e) => {
+    $$('.widget__menu.is-open').forEach((m) => {
+        const w = m.closest('.widget');
+        if (w && w.contains(e.target)) return;
+        m.classList.remove('is-open');
+        w?.querySelector('.menu-btn')?.setAttribute('aria-expanded', 'false');
+    });
+});
+
 export function orderFor(defs) {
     const ids = defs.map(d => d.id);
     const saved = settings.get('widgetOrder');
@@ -83,7 +93,6 @@ function wireMenu(el, id, order, hidden, byId, grid, ctx) {
     const open = () => { build(); menu.classList.add('is-open'); btn.setAttribute('aria-expanded', 'true'); menu.querySelector('button:not([disabled])')?.focus(); };
     const close = () => { menu.classList.remove('is-open'); btn.setAttribute('aria-expanded', 'false'); };
     btn.addEventListener('click', () => menu.classList.contains('is-open') ? close() : open());
-    document.addEventListener('click', (e) => { if (!el.contains(e.target)) close(); });
     el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { close(); btn.focus(); } });
     // keyboard reorder
     drag.addEventListener('keydown', (e) => {

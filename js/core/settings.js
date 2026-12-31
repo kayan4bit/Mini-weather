@@ -33,6 +33,8 @@ export const SCHEMA = {
     windParticles:   { def: true, type: 'bool' },
     /* power & motion (ported from Ghost Weather's eco mode) */
     powerMode:       { def: 'auto', enum: ['auto', 'eco', 'full'] },
+    /* privacy */
+    ipFallback:      { def: false, type: 'bool' },              // ask ipwho.is for a city-level location when GPS fails (opt-in)
     /* features */
     showInsights:    { def: true, type: 'bool' },
     showAlerts:      { def: true, type: 'bool' },

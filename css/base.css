@@ -2,7 +2,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-behavior: smooth; }
 html[data-motion="off"] { scroll-behavior: auto; }
-body { margin: 0; min-height: 100dvh; font-family: var(--font-body); font-size: 0.9375rem; line-height: 1.5; letter-spacing: 0.01em; color: var(--ink-1); background-color: #000; background-image: radial-gradient(var(--dot) 1.1px, transparent 1.4px); background-size: 16px 16px; background-attachment: fixed; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+body { margin: 0; min-height: 100dvh; font-family: var(--font-body); font-size: 0.9375rem; line-height: 1.5; letter-spacing: 0.01em; color: var(--ink-1); background-color: var(--bg-0); background-image: radial-gradient(var(--dot) 1.1px, transparent 1.4px); background-size: 16px 16px; background-attachment: fixed; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
 h1, h2, h3, h4, p { margin: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
@@ -44,10 +44,10 @@ html[data-motion="off"] .view, html[data-motion="off"] * { animation-duration: 0
 .nav a:hover { color: var(--ink-1); }
 .nav a.is-active { color: #fff; background: var(--accent); }
 .nav a:focus-visible { outline-offset: -3px; }
-.glass { position: relative; background: #000; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: none; }
+.glass { position: relative; background: var(--bg-0); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: none; }
 .glass--strong { background: var(--bg-0); }
 .glass--flat { box-shadow: none; }
-.widget { position: relative; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; background-color: #000; background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1.2px); background-size: 12px 12px; border: 1px solid var(--line); border-radius: 0; }
+.widget { position: relative; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; background-color: var(--bg-0); background-image: radial-gradient(var(--dot) 1px, transparent 1.2px); background-size: 12px 12px; border: 1px solid var(--line); border-radius: 0; }
 .widget::before { content: ''; position: absolute; left: -1px; top: -1px; width: 6px; height: 6px; background: var(--ink-1); }
 .widget::after { content: ''; position: absolute; right: -1px; bottom: -1px; width: 6px; height: 6px; background: var(--ink-1); }
 .widget:hover { border-color: var(--line-strong); }

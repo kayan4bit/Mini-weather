@@ -77,7 +77,8 @@ export async function reverseGeocode(lat, lon) {
     const c = cacheGet(key);
     if (c && Date.now() - c.t < DAY) return c.v;
     const lang = getLocale();
-    const d = await getJSON(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${(+lat).toFixed(5)}&longitude=${(+lon).toFixed(5)}&localityLanguage=${lang}`);
+    // Privacy: 3 decimals (≈110 m) is plenty for a city-level place name.
+    const d = await getJSON(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${(+lat).toFixed(3)}&longitude=${(+lon).toFixed(3)}&localityLanguage=${lang}`);
     const out = normalizeReverse(d);
     if (out) cacheSet(key, out);
     return out;

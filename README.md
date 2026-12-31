@@ -83,7 +83,7 @@ Your browser talks to the providers directly. Nothing proxies through us.
 | **Open-Meteo Archive** (ERA5) | Historical weather for the garden | CC-BY 4.0 |
 | **Open-Meteo Geocoding** | City search | CC-BY 4.0 |
 | **BigDataCloud** | Reverse geocoding for GPS locate | Free tier |
-| **ipwho.is** | Approximate location ONLY when GPS is denied | Free tier |
+| **ipwho.is** | Opt-in only: approximate location when GPS is denied (off by default) | Free tier |
 | **wttr.in** | Last-resort text weather | Custom |
 
 If a provider is down or rate-limited, the app says so honestly — a badge
@@ -97,8 +97,14 @@ soundscapes) are labelled as such; they never masquerade as measurements.
   atmospheric glow, stars, 7 weather layers (temperature, precipitation, wind,
   pressure, humidity, clouds, visibility), animated wind particles, storm
   cells, NWS warning polygons, radar overlay, fly-to search, timeline.
-- **Real location** — GPS when you allow it; if it's denied, a clearly
-  labelled city-level IP estimate (never silently, never stored precisely).
+- **Real location** — GPS when you allow it. Coordinates are rounded to
+  about 110 m before any request. If GPS is denied, you search for a place —
+  an IP-based city estimate is opt-in in Settings → Privacy.
+- **Share & read aloud** — copy or share a plain-text weather summary, or
+  let the browser read the briefing out loud (on-device speech, no network).
+- **Weather lab** — 20 Blood modules on the dashboard: dew point, wet bulb,
+  humidex, Beaufort, UV burn time, pressure trend, hydration, running, cycling,
+  stargazing, laundry, sleep, pollen, paint drying, fishing and mood.
 - **Forecasts** — interactive hourly chart, 16-day detail, feels-like science
   with physical causes, UV guidance, air quality (CAMS), 10-day calendar,
   travel planner, history with CSV export.
@@ -114,14 +120,23 @@ soundscapes) are labelled as such; they never masquerade as measurements.
   (bring your own https endpoint, key stored only with consent).
 - **PWA** — installable, offline shell, cached last-known weather.
 - **Privacy** — consent-gated storage, no cookies, no analytics, erase-all,
-  full in-app Privacy Notice and Terms of Service.
+  opt-in IP location, rounded coordinates, cached weather expires after 7
+  days, full in-app Privacy Notice and Terms of Service.
+- **Security** — strict Content-Security-Policy (meta + worker header), pinned
+  SHA-256 of the Blood WebAssembly engine, no third-party scripts or CDNs,
+  no-referrer and no-sniff headers, HSTS, frame denial, validated storage.
+- **Android app** — a Blood Native APK (no JavaScript, no WebView) with the
+  same Blood engine: live weather, 7 days, air quality, advisories, local
+  severe-alert notifications, encrypted last-place memory, share and city
+  search. Releases: <https://github.com/kayan4bit/Mini-weather/releases>
 - **Full i18n** — English and Spanish; French, German, Hindi cores.
 
 ## Testing
 
 ```sh
-cd blood && blood test          # 48 engine tests (almanac + real fixtures)
-cd .. && node --test tests/     # 68 app tests, including the wasm engine
+cd blood && blood test          # 71 engine tests (almanac + real fixtures)
+cd .. && node --test tests/     # 68 site tests, including the wasm engine
+cd mobile && blood test         # 10 Android app tests (Blood Native)
 ```
 
 Engine tests verify sunrise/sunset against USNO almanac values, the real

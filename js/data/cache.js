@@ -8,12 +8,13 @@ import { getItem, setItem, removeByPrefix } from '../core/storage.js';
 const mem = new Map();
 const MAX_MEM = 48;
 const MAX_PERSIST = 1_500_000; // chars — keep localStorage well under quota
+const MAX_AGE = 7 * 24 * 3600 * 1000; // older saved weather is dropped, not shown
 
 export function cacheGet(key) {
     if (mem.has(key)) return mem.get(key);
     try {
         const raw = getItem('cache:' + key);
-        if (raw) { const o = JSON.parse(raw); if (o && typeof o.t === 'number' && 'v' in o) return o; }
+        if (raw) { const o = JSON.parse(raw); if (o && typeof o.t === 'number' && 'v' in o && Date.now() - o.t < MAX_AGE) return o; }
     } catch { /* corrupt → treat as miss */ }
     return null;
 }

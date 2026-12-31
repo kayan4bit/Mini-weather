@@ -1,6 +1,6 @@
 /**
  * sfx.js — optional UI sound effects, 100 % synthesized with Web Audio
- * (no files, no licences, works offline). Off by default; enabled in Settings.
+ * (no files, no licences, works offline). On by default; can be turned off in Settings.
  * A single bridge wires subtle sounds onto ordinary interactions.
  */
 const INTERACTIVE = 'button, [role="button"], a, [role="option"], [role="radio"], [role="menuitem"], [role="tab"], [role="switch"]';

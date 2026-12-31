@@ -4,15 +4,19 @@ namespace app
 // No JavaScript, no React Native, no WebView: Blood reads the GPS, fetches
 // Open-Meteo, decodes and analyses the forecast with the same wx.* engine as
 // the website, and schedules local notifications for severe advisories.
+//
+// Privacy: the last place and the alert switch are kept on the device only,
+// encrypted with AES-GCM through the Android Keystore (secure storage).
+// Nothing else leaves the phone except the Open-Meteo request itself.
 
 @derive(Eq, std.Json)
-pub struct DayRow { pub d: str = "", pub code: u64 = 0, pub hi: i64 = 0, pub lo: i64 = 0, pub pp: i64 = 0 }
+pub struct DayRow { pub d: str = "", pub code: u64 = 0, pub hi: i64 = 0, pub lo: i64 = 0, pub pp: i64 = 0, pub sr: str = "", pub ss: str = "", pub uv: i64 = 0 }
 
 @derive(Eq, std.Json)
 pub struct HourRow { pub t: str = "", pub temp: i64 = 0, pub code: u64 = 0, pub pp: i64 = 0, pub rain: bool = false }
 
 @derive(Eq, std.Json)
-pub struct AlertRow { pub title: str = "", pub detail: str = "", pub severe: bool = false }
+pub struct AlertRow { pub title: str = "", pub detail: str = "", pub severe: bool = false, pub kind: u64 = 0 }
 
 @derive(Eq, std.Json)
 pub struct State {
@@ -45,10 +49,14 @@ pub struct State {
     air: str = ""
     aqi: i64 = -1
     air_tried: bool = false
+    tried_restore: bool = false
 }
 
 @derive(Eq, std.Json)
 pub struct PlaceRow { pub label: str = "", pub lat: f64 = 0.0, pub lon: f64 = 0.0 }
+
+@derive(std.Json)
+struct SavedState { label: str = "", lat: f64 = 0.0, lon: f64 = 0.0, alerts: bool = false }
 
 @derive(Eq)
 pub enum Msg {
@@ -64,12 +72,18 @@ pub enum Msg {
     Searched(bool, str)
     Pick(u64)
     Air(bool, str)
+    Restored(bool, str)
+    Retry
+    Forget
+    Share
 }
 
 @derive(std.Json)
 struct LocFix { latitude: f64, longitude: f64 }
 @derive(std.Json)
-struct SearchOut { results: Vec<PlaceRow> }
+struct GeoRow { name: str = "", latitude: f64 = 0.0, longitude: f64 = 0.0, admin1: str = "", country: str = "" }
+@derive(std.Json)
+struct SearchOut { results: Vec<GeoRow> = [] }
 @derive(std.Json)
 struct AirOut { current: AirCur }
 @derive(std.Json)
@@ -87,6 +101,7 @@ const AMBER: native.Color = native.rgb(0xFFB000)
 
 const BTN: native.Style = native.Style { padding_y: 16.0, radius: 2.0, background: BLOOD, color: native.WHITE, font_size: 17.0, weight: .Semibold, press_scale: 0.97 }
 const BTN2: native.Style = native.Style { padding_y: 14.0, padding_x: 16.0, radius: 2.0, background: CARD2, color: TEXT, font_size: 15.0, weight: .Semibold, press_scale: 0.97 }
+const BTN3: native.Style = native.Style { padding_y: 14.0, padding_x: 16.0, radius: 2.0, background: CARD, color: DIM, font_size: 15.0, weight: .Semibold, press_scale: 0.97, border_width: 1.0, border_color: LINE }
 const CARD_STYLE: native.Style = native.Style { background: CARD, radius: 2.0, padding: 18.0, gap: 8.0, border_width: 1.0, border_color: LINE }
 
 // ————————— helpers —————————
@@ -184,6 +199,19 @@ fn day_name(d: str, today: str) -> str {
     d.clone()
 }
 
+// Save the place + alert switch, encrypted on this device (Android Keystore).
+fn save_state(s: State, mut cmds: native.Cmds<Msg>) {
+    let alerts_js = if s.alerts_on { "true" } else { "false" }
+    let js = "{\"label\":${native.quoted(s.place)},\"lat\":${wx.fmt.fixed(s.lat, 3)},\"lon\":${wx.fmt.fixed(s.lon, 3)},\"alerts\":${alerts_js}}"
+    cmds.call("secure", "set", "[${native.quoted("state")},${native.quoted(js)}]")
+}
+
+fn share_text(s: State) -> str {
+    let air = if s.aqi >= 0 { " Air quality: US AQI ${s.aqi} (${s.air})." } else { "" }
+    let hi = if s.days.len() > 0 { " High ${s.days[0].hi}°, low ${s.days[0].lo}°." } else { "" }
+    "BloodyWeather · ${s.place}: ${s.temp}° (feels ${s.feels}°), ${wx.icon.desc(s.code)}.${hi} Wind ${s.wind} km/h, humidity ${s.humidity}%.${air} Forecast: Open-Meteo. Forecast advisory only, not an official warning."
+}
+
 // ————————— update: the whole state machine —————————
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
@@ -193,6 +221,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             s.got_perm = false
             s.error = ""
             s.notice = ""
+            s.place_err = ""
             cmds.haptic(.Light)
         }
         .Perm(ok) => {
@@ -200,13 +229,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                 s.got_perm = true
             } else {
                 s.stage = "error"
-                s.error = "Location permission was denied. Allow location for BloodyWeather in system settings, then try again."
+                s.error = "Location permission was denied. Search for a city above, or allow location for BloodyWeather in system settings and try again."
             }
         }
         .Located(ok, body) => {
             if !ok {
                 s.stage = "error"
-                s.error = "Could not get a location fix. Turn on location and try again."
+                s.error = "Could not get a location fix. Turn on location and try again, or search for a city above."
             } else {
                 let fix = std.json.decode<LocFix>(body) catch { _ => LocFix { latitude: -999.0, longitude: -999.0 } }
                 let bad = fix.latitude < -90.0 || fix.latitude > 90.0 || fix.longitude < -180.0 || fix.longitude > 180.0
@@ -223,6 +252,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                     s.stage = "fetching"
                     s.error = ""
                     s.notice = ""
+                    save_state(s, mut cmds)
                 }
             }
         }
@@ -230,6 +260,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             if s.stage == "ready" {
                 s.stage = "fetching"
                 s.notice = ""
+                if s.aqi < 0 { s.air_tried = false }
             }
         }
         .Loaded(ok, body) => {
@@ -285,6 +316,9 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                                     hi: d.max_temp.round().to_i64(),
                                     lo: d.min_temp.round().to_i64(),
                                     pp: d.precip_prob.to_i64(),
+                                    sr: if d.sunrise.len() >= 16 { wx.chrono.hhmm_of(d.sunrise).clone() } else { "" },
+                                    ss: if d.sunset.len() >= 16 { wx.chrono.hhmm_of(d.sunset).clone() } else { "" },
+                                    uv: d.uv_max.round().to_i64(),
                                 })
                             }
                             j = j + 1
@@ -301,6 +335,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                                 title: "${sev}: ${adv_title(a.kind)}",
                                 detail: adv_detail(a.kind, a.v0, a.v1),
                                 severe: a.severity == 0,
+                                kind: a.kind,
                             })
                             continue(k + 1)
                         }
@@ -310,10 +345,11 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                             let n: u64 = 0
                             while n < s.alerts.len() {
                                 if s.alerts[n].severe {
-                                    let tag = "|${day}-${n}|"
+                                    let kind = s.alerts[n].kind
+                                    let tag = "|${day}-${kind}|"
                                     if !s.sent.contains(tag) {
                                         s.sent.push(tag)
-                                        let key = "wx-${day}-${n}"
+                                        let key = "wx-${day}-${kind}"
                                         let title = s.alerts[n].title.clone()
                                         cmds.call("notifications", "schedule", "[\"${key}\",\"${title}\",\"Forecast advisory from BloodyWeather. Not an official warning.\",2]")
                                     }
@@ -347,6 +383,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             if s.alerts_on {
                 s.alerts_on = false
                 s.notice = "Severe advisory notifications are off."
+                save_state(s, mut cmds)
             } else {
                 s.want_alerts = true
             }
@@ -363,9 +400,23 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         }
         .Searched(ok, body) => {
             s.looking = false
+            s.results = []
             if ok {
-                let r = std.json.decode<SearchOut>(body) catch { _ => SearchOut { results: [] } }
-                s.results = r.results
+                let r = std.json.decode<SearchOut>(body) catch { _ => SearchOut {} }
+                let gi: u64 = 0
+                while gi < r.results.len() && s.results.len() < 5 {
+                    let g = r.results[gi]
+                    let in_range = g.latitude >= -90.0 && g.latitude <= 90.0 && g.longitude >= -180.0 && g.longitude <= 180.0
+                    if g.name.len() > 0 && g.name.len() < 100 && in_range {
+                        let label = if g.admin1.len() > 0 && g.admin1.len() < 80 {
+                            if g.country.len() > 0 && g.country.len() < 80 { "${g.name}, ${g.admin1}, ${g.country}" } else { "${g.name}, ${g.admin1}" }
+                        } else {
+                            if g.country.len() > 0 && g.country.len() < 80 { "${g.name}, ${g.country}" } else { g.name.clone() }
+                        }
+                        s.results.push(PlaceRow { label: label, lat: g.latitude, lon: g.longitude })
+                    }
+                    gi = gi + 1
+                }
                 if s.results.len() == 0 { s.place_err = "No places found. Try another name." }
             } else {
                 s.place_err = "Search failed. Check your connection and try again."
@@ -382,9 +433,11 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                 s.air_tried = false
                 s.results = []
                 s.place_q = ""
+                s.place_err = ""
                 s.stage = "fetching"
                 s.error = ""
                 s.notice = ""
+                save_state(s, mut cmds)
             }
         }
         .Air(ok, body) => {
@@ -402,12 +455,20 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                     if s.aqi >= 101 {
                         let sev = if s.aqi >= 201 { "Severe" } else { "Warning" }
                         let detail = "US AQI ${s.aqi} · ${s.air}. Limit time outdoors. Forecast advisory, not an official warning."
-                        s.alerts.push(AlertRow { title: "${sev}: Poor air quality", detail: detail, severe: s.aqi >= 201 })
+                        let has_aqi = false
+                        loop (q: u64 = 0) {
+                            if q >= s.alerts.len() { break }
+                            if s.alerts[q].kind == 10 { has_aqi = true }
+                            continue(q + 1)
+                        }
+                        if !has_aqi {
+                            s.alerts.push(AlertRow { title: "${sev}: Poor air quality", detail: detail, severe: s.aqi >= 201, kind: 10 })
+                        }
                         if s.aqi >= 201 && s.alerts_on {
-                            let tag = "|${s.today}-aqi|"
+                            let tag = "|${s.today}-10|"
                             if !s.sent.contains(tag) {
                                 s.sent.push(tag)
-                                let key = "wx-${s.today}-aqi"
+                                let key = "wx-${s.today}-10"
                                 cmds.call("notifications", "schedule", "[\"${key}\",\"Severe: Poor air quality\",\"Forecast advisory from BloodyWeather. Not an official warning.\",2]")
                             }
                         }
@@ -426,8 +487,79 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             if ok {
                 s.alerts_on = true
                 s.notice = "Alerts on. Severe forecast advisories will notify you on this device."
+                save_state(s, mut cmds)
             } else {
                 s.notice = "Notification permission was denied. You can allow it in system settings."
+            }
+        }
+        .Restored(ok, body) => {
+            s.tried_restore = true
+            if ok {
+                let sv = std.json.decode<SavedState>(body) catch { _ => SavedState {} }
+                let good = sv.label.len() > 0 && sv.label.len() < 120 && sv.lat >= -90.0 && sv.lat <= 90.0 && sv.lon >= -180.0 && sv.lon <= 180.0 && !(sv.lat == 0.0 && sv.lon == 0.0)
+                if sv.alerts { s.alerts_on = true }
+                if good && s.stage == "welcome" {
+                    s.place = sv.label.clone()
+                    s.lat = sv.lat
+                    s.lon = sv.lon
+                    s.stage = "fetching"
+                    s.error = ""
+                    s.notice = ""
+                    s.aqi = -1
+                    s.air = ""
+                    s.air_tried = false
+                }
+            }
+        }
+        .Retry => {
+            s.error = ""
+            s.notice = ""
+            let has_place = s.lat >= -90.0 && s.lat <= 90.0 && s.lon >= -180.0 && s.lon <= 180.0 && !(s.lat == 0.0 && s.lon == 0.0)
+            if has_place {
+                s.stage = "fetching"
+                s.aqi = -1
+                s.air = ""
+                s.air_tried = false
+            } else {
+                s.stage = "locating"
+                s.got_perm = false
+            }
+        }
+        .Forget => {
+            s.stage = "welcome"
+            s.error = ""
+            s.notice = "Saved place erased from this device."
+            s.place = "Your location"
+            s.lat = 0.0
+            s.lon = 0.0
+            s.temp = 0
+            s.feels = 0
+            s.code = 0
+            s.wind = 0
+            s.humidity = 0
+            s.precip = 0.0
+            s.updated = ""
+            s.today = ""
+            s.days = []
+            s.hours = []
+            s.alerts = []
+            s.sent = ""
+            s.results = []
+            s.place_q = ""
+            s.place_err = ""
+            s.aqi = -1
+            s.air = ""
+            s.air_tried = true
+            s.tried_restore = true
+            s.alerts_on = false
+            s.want_alerts = false
+            cmds.call("secure", "remove", "[\"state\"]")
+            cmds.haptic(.Light)
+        }
+        .Share => {
+            if s.stage == "ready" {
+                cmds.share(share_text(s))
+                cmds.haptic(.Light)
             }
         }
     }
@@ -435,17 +567,51 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
 
 // ————————— view —————————
 
-fn draw_welcome(mut v: native.View<Msg>) {
-    v.col("welcome", native.Style { flex: 1.0, padding: 24.0, gap: 18.0, justify: .Center }) { v =>
+// City search: shown on the welcome screen, the error screen and the weather page,
+// so a denied GPS fix or a bad connection never traps the user.
+fn draw_search(s: State, mut v: native.View<Msg>) {
+    v.row("searchbox", native.Style { gap: 8.0, align: .Center }) { v =>
+        v.field("q", s.place_q, native.Field { placeholder: "Search a city" }, native.Style { flex: 1.0, background: CARD, radius: 2.0, padding_x: 12.0, padding_y: 11.0, color: TEXT, font_size: 15.0 }, .Query)
+        v.button("go", "Find", .Search, native.Style { padding_y: 12.0, padding_x: 14.0, radius: 2.0, background: CARD2, color: TEXT, font_size: 14.0, weight: .Semibold, press_scale: 0.97 })
+    }
+    if s.looking {
+        v.row("looking", native.Style { gap: 8.0, align: .Center }) { v =>
+            v.spinner("sspin", ROSE)
+            v.text("st", "Searching places…", native.Style { font_size: 13.0, color: DIM })
+        }
+    }
+    if s.place_err.len() > 0 {
+        v.text("placeerr", s.place_err, native.Style { font_size: 13.0, color: AMBER })
+    }
+    if s.results.len() > 0 {
+        v.col("results", native.Style { background: CARD, radius: 2.0, padding: 10.0, gap: 4.0, border_width: 1.0, border_color: LINE }) { v =>
+            let ri: u64 = 0
+            while ri < s.results.len() && ri < 5 {
+                v.button("r${ri}", s.results[ri].label, .Pick(ri), native.Style { padding_y: 10.0, padding_x: 10.0, radius: 2.0, background: CARD2, color: TEXT, font_size: 14.0, press_scale: 0.98 })
+                ri = ri + 1
+            }
+        }
+    }
+}
+
+fn draw_welcome(s: State, mut v: native.View<Msg>) {
+    v.col("welcome", native.Style { flex: 1.0, padding: 24.0, gap: 16.0, justify: .Center }) { v =>
         v.text("brand", "BloodyWeather", native.Style { font_size: 34.0, weight: .Bold, color: TEXT, letter_spacing: 2.0 })
         v.text("dots", "● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ●", native.Style { font_size: 9.0, color: ROSE, letter_spacing: 1.0 })
         v.text("tag", "Live weather for where you are. Written in Blood.", native.Style { font_size: 18.0, color: TEXT })
-        v.col("privacy", native.Style { background: CARD, radius: 2.0, padding: 16.0, gap: 6.0 }) { v =>
+        if s.notice.len() > 0 {
+            v.text("notice", s.notice, native.Style { font_size: 13.0, color: AMBER })
+        }
+        draw_search(s, mut v)
+        v.button("locate", "Use my location", .Locate, BTN)
+        v.col("privacy", native.Style { background: CARD, radius: 2.0, padding: 16.0, gap: 6.0, border_width: 1.0, border_color: LINE }) { v =>
             v.text("p1", "Private by default", native.Style { font_size: 15.0, weight: .Semibold, color: TEXT })
             v.text("p2", "No account. No cookies. No analytics. Your coordinates go only to Open-Meteo to fetch the forecast.", native.Style { font_size: 14.0, color: DIM })
-            v.text("p3", "Location is requested first. Alerts are optional local notifications on this device.", native.Style { font_size: 14.0, color: DIM })
+            v.text("p3", "Your last place is saved encrypted on this device (Android Keystore). Alerts are optional local notifications.", native.Style { font_size: 14.0, color: DIM })
         }
-        v.button("locate", "Use my location", .Locate, BTN)
+        if !s.tried_restore {
+            v.text("restoring", "● Checking for a saved place…", native.Style { font_size: 12.0, color: DIM })
+        }
     }
 }
 
@@ -455,43 +621,32 @@ fn draw_loading(s: State, mut v: native.View<Msg>) {
         v.spinner("spin", ROSE)
         v.text("label", label, native.Style { font_size: 17.0, color: TEXT })
         v.text("note", "Open-Meteo · CC-BY 4.0 · key-free", native.Style { font_size: 13.0, color: DIM })
+        if s.place != "Your location" {
+            v.text("where", s.place, native.Style { font_size: 13.0, color: ROSE })
+        }
     }
 }
 
 fn draw_error(s: State, mut v: native.View<Msg>) {
-    v.col("error", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 16.0, padding: 24.0 }) { v =>
+    v.col("error", native.Style { flex: 1.0, padding: 24.0, gap: 16.0, align: .Center, justify: .Center }) { v =>
         v.text("title", "Something went wrong", native.Style { font_size: 22.0, weight: .Bold, color: ROSE })
         v.text("msg", s.error, native.Style { font_size: 15.0, color: TEXT, text_align: .Center })
-        v.button("retry", "Try again", .Locate, BTN)
+        draw_search(s, mut v)
+        v.row("actions", native.Style { gap: 10.0 }) { v =>
+            v.button("retry", "Try again", .Retry, BTN)
+            if s.lat != 0.0 || s.lon != 0.0 {
+                v.button("locate", "Use my location", .Locate, BTN2)
+            }
+        }
     }
 }
 
 fn draw_weather(s: State, mut v: native.View<Msg>) {
     v.scroll("page", native.Style { flex: 1.0 }) { v =>
         v.col("content", native.Style { padding: 18.0, gap: 14.0, padding_bottom: 56.0 }) { v =>
+            draw_search(s, mut v)
+
             // ——— current conditions
-            v.row("searchbox", native.Style { gap: 8.0, align: .Center }) { v =>
-                v.field("q", s.place_q, native.Field { placeholder: "Search a city" }, native.Style { flex: 1.0, background: CARD, radius: 2.0, padding_x: 12.0, padding_y: 11.0, color: TEXT, font_size: 15.0 }, .Query)
-                v.button("go", "Find", .Search, native.Style { padding_y: 12.0, padding_x: 14.0, radius: 2.0, background: CARD2, color: TEXT, font_size: 14.0, weight: .Semibold, press_scale: 0.97 })
-            }
-            if s.looking {
-                v.row("looking", native.Style { gap: 8.0, align: .Center }) { v =>
-                    v.spinner("sspin", ROSE)
-                    v.text("st", "Searching places…", native.Style { font_size: 13.0, color: DIM })
-                }
-            }
-            if s.place_err.len() > 0 {
-                v.text("placeerr", s.place_err, native.Style { font_size: 13.0, color: AMBER })
-            }
-            if s.results.len() > 0 {
-                v.col("results", native.Style { background: CARD, radius: 2.0, padding: 10.0, gap: 4.0 }) { v =>
-                    let ri: u64 = 0
-                    while ri < s.results.len() && ri < 5 {
-                        v.button("r${ri}", s.results[ri].label, .Pick(ri), native.Style { padding_y: 10.0, padding_x: 10.0, radius: 2.0, background: CARD2, color: TEXT, font_size: 14.0, press_scale: 0.98 })
-                        ri = ri + 1
-                    }
-                }
-            }
             v.col("hero", native.Style { background: CARD, radius: 2.0, padding: 20.0, gap: 6.0, border_width: 1.0, border_color: LINE }) { v =>
                 let hum = if s.humidity > 0 { s.humidity } else { 50 }
                 v.row("top", native.Style { justify: .Between, align: .Center }) { v =>
@@ -500,6 +655,12 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
                 }
                 v.text("temp", "${s.temp}°", native.Style { font_size: 84.0, weight: .Bold, color: TEXT, tabular: true })
                 v.text("feels", "Feels ${s.feels}°  ·  Dew ${wx.dew.dew_point(s.temp.to_f64(), hum.to_f64()).round().to_i64()}°  ·  ${wx.beaufort.text(s.wind.to_f64())}", native.Style { font_size: 13.0, color: DIM })
+                if s.days.len() > 0 {
+                    v.text("hilo", "High ${s.days[0].hi}°  ·  Low ${s.days[0].lo}°  ·  UV ${s.days[0].uv}", native.Style { font_size: 13.0, color: TEXT })
+                    if s.days[0].sr.len() > 0 && s.days[0].ss.len() > 0 {
+                        v.text("sun", "Sunrise ${s.days[0].sr}  ·  Sunset ${s.days[0].ss}", native.Style { font_size: 13.0, color: DIM, tabular: true })
+                    }
+                }
                 v.text("dots", "Humidity ${wx.dot.pct(hum.to_f64(), 10)}  ·  Rain ${wx.fmt.fixed(s.precip, 1)} mm", native.Style { font_size: 13.0, color: DIM })
                 v.text("mood", wx.mood.label(s.code, s.temp.to_f64(), s.is_day), native.Style { font_size: 13.0, color: TEXT })
                 v.text("updated", "Updated ${s.updated} local time · Source: Open-Meteo (CC-BY 4.0)", native.Style { font_size: 12.0, color: DIM })
@@ -522,6 +683,10 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
                 v.button("refresh", "Refresh", .Refresh, BTN2)
                 v.button("locate", "Locate me", .Locate, BTN2)
             }
+            v.row("actions2", native.Style { gap: 10.0 }) { v =>
+                v.button("share", "Share forecast", .Share, BTN2)
+                v.button("forget", "Forget saved place", .Forget, BTN3)
+            }
             v.button("alertsbtn", if s.alerts_on { "Alerts on · tap to turn off" } else { "Enable severe alerts" }, .EnableAlerts, native.Style { padding_y: 14.0, padding_x: 16.0, radius: 2.0, background: if s.alerts_on { CARD2 } else { BLOOD }, color: if s.alerts_on { ROSE } else { native.WHITE }, font_size: 15.0, weight: .Semibold, press_scale: 0.97 })
             if s.notice.len() > 0 {
                 v.text("notice", s.notice, native.Style { font_size: 13.0, color: AMBER })
@@ -529,6 +694,7 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
 
             // ——— advisories
             if s.alerts.len() > 0 {
+                v.text("alerts_h", "● ADVISORIES", native.Style { font_size: 11.0, weight: .Semibold, color: ROSE, letter_spacing: 1.2, padding_top: 4.0 })
                 v.col("alertsbox", native.Style { gap: 10.0 }) { v =>
                     let n: u64 = 0
                     let shown: u64 = 0
@@ -546,8 +712,8 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
 
             // ——— next hours
             if s.hours.len() > 0 {
-                v.col("hourly", native.Style { background: CARD, radius: 2.0, padding: 16.0, gap: 4.0 }) { v =>
-                    v.text("h", "Next hours", native.Style { font_size: 15.0, weight: .Semibold, color: TEXT })
+                v.col("hourly", native.Style { background: CARD, radius: 2.0, padding: 16.0, gap: 4.0, border_width: 1.0, border_color: LINE }) { v =>
+                    v.text("h", "● NEXT HOURS", native.Style { font_size: 12.0, weight: .Semibold, color: ROSE, letter_spacing: 1.2 })
                     let i: u64 = 0
                     let hn: u64 = 0
                     while i < s.hours.len() && hn < 10 {
@@ -564,8 +730,8 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
 
             // ——— 7 days
             if s.days.len() > 0 {
-                v.col("daily", native.Style { background: CARD, radius: 2.0, padding: 16.0, gap: 4.0 }) { v =>
-                    v.text("d", "Next 7 days", native.Style { font_size: 15.0, weight: .Semibold, color: TEXT })
+                v.col("daily", native.Style { background: CARD, radius: 2.0, padding: 16.0, gap: 4.0, border_width: 1.0, border_color: LINE }) { v =>
+                    v.text("d", "● NEXT 7 DAYS", native.Style { font_size: 12.0, weight: .Semibold, color: ROSE, letter_spacing: 1.2 })
                     let j: u64 = 0
                     while j < s.days.len() {
                         v.row("d${j}", native.Style { justify: .Between, align: .Center, padding_y: 7.0 }) { v =>
@@ -578,13 +744,16 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
                 }
             }
 
-            v.text("foot", "No account · No cookies · No tracking · Coordinates go only to Open-Meteo. Engine: Blood → machine code.", native.Style { font_size: 12.0, color: DIM, text_align: .Center, padding_top: 6.0 })
+            v.text("foot", "No account · No cookies · No tracking · Coordinates go only to Open-Meteo. Saved place is encrypted with the Android Keystore. Engine: Blood → machine code.", native.Style { font_size: 12.0, color: DIM, text_align: .Center, padding_top: 6.0 })
         }
     }
 }
 
 pub fn draw(s: State, mut v: native.View<Msg>) {
     // Work that answers later: starts when first drawn, cancels when not drawn.
+    if s.stage == "welcome" && !s.tried_restore {
+        v.call("restore", "secure", "get", "[\"state\"]") { move r => .Restored(r.ok, r.body.clone()) }
+    }
     if s.stage == "locating" {
         if !s.got_perm {
             v.call("perm", "location", "request", "[]") { move r => .Perm(r.ok) }
@@ -616,7 +785,7 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
             }
         }
         if s.stage == "welcome" {
-            draw_welcome(mut v)
+            draw_welcome(s, mut v)
         } else {
             if s.stage == "error" && s.days.len() == 0 {
                 draw_error(s, mut v)
@@ -678,4 +847,75 @@ test "a denied location permission is reported" {
     t.reply("location", 403, "")
     assert t.app.state.stage == "error"
     assert t.app.state.got_perm == false
+}
+
+test "a saved place is restored from encrypted storage" {
+    let t = native.Test.open<State, Msg>(State {}, draw, on)
+    assert t.called("secure", "get") != ""
+    t.reply("secure", 200, "{\"label\":\"Paris, France\",\"lat\":48.85,\"lon\":2.35,\"alerts\":true}")
+    assert t.app.state.stage == "fetching"
+    assert t.app.state.place == "Paris, France"
+    assert t.app.state.alerts_on == true
+    assert t.called("http", "fetch").contains("latitude=48.85")
+    t.reply("http", 200, SAMPLE)
+    assert t.app.state.stage == "ready"
+    assert t.app.state.days.len() == 2
+}
+
+test "a corrupt saved place is ignored and the welcome screen stays" {
+    let t = native.Test.open<State, Msg>(State {}, draw, on)
+    t.reply("secure", 200, "{\"label\":\"Nowhere\",\"lat\":999.0,\"lon\":2.0,\"alerts\":true}")
+    assert t.app.state.stage == "welcome"
+    assert t.app.state.tried_restore == true
+    assert t.text("app/welcome/locate") == "Use my location"
+}
+
+test "an error screen can search a new city and keeps it after a failed retry" {
+    let s = State { stage: "error", error: "Could not reach Open-Meteo.", lat: 52.37, lon: 4.9, place: "Amsterdam, Netherlands", tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("app/error/actions/retry")
+    assert t.app.state.stage == "fetching"
+    assert t.app.state.error == ""
+    assert t.called("http", "fetch").contains("latitude=52.37")
+    // a failed fetch still keeps the place so the user can search or retry again
+    t.reply("http", 0, "")
+    assert t.app.state.stage == "error"
+    t.tap("app/error/actions/locate")
+    assert t.app.state.stage == "locating"
+}
+
+test "welcome screen searches a city without location permission" {
+    let t = native.Test.open<State, Msg>(State { tried_restore: true }, draw, on)
+    t.type_text("app/welcome/searchbox/q", "Paris")
+    t.tap("app/welcome/searchbox/go")
+    assert t.called("http", "fetch").contains("name=Paris")
+    t.reply("http", 200, "{\"results\":[{\"id\":1,\"name\":\"Paris\",\"latitude\":48.8566,\"longitude\":2.3522,\"country\":\"France\",\"admin1\":\"Ile-de-France\",\"timezone\":\"Europe/Paris\"}]}")
+    assert t.app.state.results.len() == 1
+    assert t.app.state.results[0].label == "Paris, Ile-de-France, France"
+    t.tap("app/welcome/results/r0")
+    assert t.app.state.stage == "fetching"
+    assert t.app.state.place == "Paris, Ile-de-France, France"
+    assert t.called("secure", "set").contains("Paris")
+}
+
+test "forgetting the saved place clears it and removes the encrypted record" {
+    let s = State { stage: "ready", lat: 52.37, lon: 4.9, place: "Amsterdam", temp: 7, days: [DayRow { d: "2026-12-30", hi: 9, lo: 3 }], alerts_on: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("app/page/content/actions2/forget")
+    assert t.app.state.stage == "welcome"
+    assert t.app.state.lat == 0.0
+    assert t.app.state.days.len() == 0
+    assert t.app.state.alerts_on == false
+    assert t.called("secure", "remove") != ""
+    assert t.text("app/welcome/locate") == "Use my location"
+}
+
+test "share sends a plain-text forecast summary" {
+    let s = State { stage: "fetching", lat: 52.37, lon: 4.9, place: "Amsterdam", alerts_on: false, tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("http", 200, SAMPLE)
+    t.tap("app/page/content/actions2/share")
+    assert t.called("share", "text") != ""
+    assert t.called("share", "text").contains("Amsterdam")
+    assert t.called("share", "text").contains("7")
 }

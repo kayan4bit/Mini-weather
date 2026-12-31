@@ -1,5 +1,5 @@
 /**
- * sw.js — BloodyWeather v7 service worker (PWA / offline).
+ * sw.js — BloodyWeather v4.1 service worker (PWA / offline).
  *
  * Strategy
  *   · App shell (HTML, CSS, core JS, fonts, icons): pre-cached on install,
@@ -13,7 +13,7 @@
  * All paths resolve against the registration scope, so the app works from any
  * sub-path (GitHub Pages, Cloudflare, a custom domain, …).
  */
-const CACHE = 'bloodyweather-v11-0-0';
+const CACHE = 'bloodyweather-v12-1-0';
 const SCOPE = new URL('./', self.registration.scope);
 const r = (p) => new URL(p, SCOPE).href;
 

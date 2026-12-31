@@ -11,7 +11,7 @@ import { ui, weatherIcon, weatherDescription } from '../icons.js';
 import { fmtTemp, fmtTempU, fmtTempRange, fmtWind, fmtClock, compassLabel, precipParts, pressureParts, locMinutesNow, dayLabel, moonPhase, windParts, tempValue, tempUnit } from '../core/format.js';
 import { HourlyChart, RangeBars, sparkline } from '../ui/charts.js';
 import { renderWidgets, restoreMenu } from '../ui/widgets.js';
-import { statTile, alertBanner, uvGaugeHtml, uvAdvice, aqiHtml, compassHtml, feelsLikeHtml, sourceMatrixHtml, skeleton, providerCredit } from '../ui/components.js';
+import { statTile, alertBanner, uvGaugeHtml, uvAdvice, aqiHtml, compassHtml, feelsLikeHtml, sourceMatrixHtml, skeleton, providerCredit, advisoryText } from '../ui/components.js';
 import { outfitAdvice, activityWindows, rainTiming, dailyBriefing, bestDays, feelsLikeExplanation, labBlood } from '../blood.js';
 import * as fav from '../favorites.js';
 import { fetchMultiCurrent } from '../data/openmeteo.js';
@@ -67,6 +67,8 @@ function render() {
           </div>
           <div class="hero__tools">
             <button class="icon-btn ${fav.isFavorite(loc) ? 'is-fav' : ''}" type="button" data-act="fav" aria-pressed="${fav.isFavorite(loc)}" aria-label="${esc(t('fav.toggle', 'Save to favorites'))}" title="${esc(t('fav.toggle', 'Save to favorites'))}">${ui('star')}</button>
+            <button class="icon-btn" type="button" data-act="share" aria-label="${esc(t('hero.share', 'Share this weather'))}" title="${esc(t('hero.share', 'Share this weather'))}">${ui('send')}</button>
+            <button class="icon-btn" type="button" data-act="speak" aria-label="${esc(t('hero.speak', 'Read the briefing aloud'))}" title="${esc(t('hero.speak', 'Read the briefing aloud'))}">${ui('volume')}</button>
             <button class="icon-btn" type="button" data-act="refresh" aria-label="${esc(t('hero.refresh', 'Refresh'))}" title="${esc(t('hero.refresh', 'Refresh'))}" ${state.loading ? 'disabled' : ''}>${ui('refresh')}</button>
             <button class="icon-btn" type="button" data-act="assistant" aria-label="${esc(t('assistant.ask', 'Ask about this weather'))}" title="${esc(t('assistant.ask', 'Ask about this weather'))}">${ui('chat')}</button>
           </div>
@@ -285,8 +287,62 @@ function renderAlerts() {
     return items.length ? `<div class="alerts" aria-label="${esc(t('alerts.title', 'Alerts'))}">${items.join('')}</div>` : '';
 }
 
+/* ---------- share + read aloud (both on-device; speech uses the browser voice) ---------- */
+function shareSummary() {
+    const w = state.weather, loc = state.location;
+    if (!w || !loc) return '';
+    const c = w.current, d = w.daily[0] || {};
+    const lines = [
+        t('hero.shareText', '{place}: {temp}, {cond}. Feels like {feels}. High {hi}, low {lo}.', {
+            place: loc.label || loc.name, temp: fmtTempU(c.temp), cond: c.description, feels: fmtTempU(c.feels ?? c.temp),
+            hi: d.maxTemp != null ? fmtTempU(d.maxTemp) : '—', lo: d.minTemp != null ? fmtTempU(d.minTemp) : '—',
+        }),
+        `${t('w.wind', 'Wind')}: ${fmtWind(c.wind)} · ${t('w.humidity', 'Humidity')}: ${c.humidity != null ? Math.round(c.humidity) + '%' : '—'} · ${rainLine(w)}`,
+        ...(state.advisories || []).slice(0, 2).map(a => { const x = advisoryText(a); return `${x.title}: ${x.text}`; }),
+        t('hero.shareSource', 'BloodyWeather · forecast {source} · forecast advisory only, not an official warning', { source: w.source }),
+    ];
+    return lines.join('\n');
+}
+async function shareWeather() {
+    const text = shareSummary();
+    if (!text) return;
+    try {
+        if (navigator.share) { await navigator.share({ title: 'BloodyWeather', text }); return; }
+        await navigator.clipboard.writeText(text);
+        toast(t('hero.shared', 'Copied — paste it anywhere'));
+    } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        toast(t('hero.shareFail', 'Could not share'));
+    }
+}
+let speaking = false;
+function speakBriefing() {
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') { toast(t('hero.speakFail', 'This browser cannot read text aloud')); return; }
+    if (speaking && speechSynthesis.speaking) { speechSynthesis.cancel(); speaking = false; return; }
+    const w = state.weather, loc = state.location;
+    if (!w || !loc) return;
+    const c = w.current, d = w.daily[0] || {};
+    const parts = [
+        t('hero.speakText', '{place}. {cond}, {temp}. Feels like {feels}. High {hi}, low {lo}.', {
+            place: loc.label || loc.name, temp: fmtTempU(c.temp), cond: c.description, feels: fmtTempU(c.feels ?? c.temp),
+            hi: d.maxTemp != null ? fmtTempU(d.maxTemp) : '—', lo: d.minTemp != null ? fmtTempU(d.minTemp) : '—',
+        }),
+        rainLine(w),
+        ...(state.advisories || []).slice(0, 1).map(a => { const x = advisoryText(a); return `${x.title}. ${x.text}`; }),
+        t('hero.speakSource', 'Forecast from {source}.', { source: w.source }),
+    ];
+    const u = new SpeechSynthesisUtterance(parts.join(' '));
+    u.lang = getLocale() === 'es' ? 'es-ES' : 'en-GB';
+    u.rate = 1.02;
+    u.onend = () => { speaking = false; };
+    u.onerror = () => { speaking = false; };
+    speechSynthesis.cancel(); speaking = true; speechSynthesis.speak(u);
+}
+
 function wireHero() {
     $('[data-act="fav"]')?.addEventListener('click', () => { const on = fav.toggleFavorite({ ...state.location, id: `${state.location.latitude.toFixed(2)},${state.location.longitude.toFixed(2)}` }); toast(on ? t('fav.added', 'Added to favorites') : t('fav.removed', 'Removed from favorites')); });
+    $('[data-act="share"]')?.addEventListener('click', shareWeather);
+    $('[data-act="speak"]')?.addEventListener('click', speakBriefing);
     $('[data-act="refresh"]')?.addEventListener('click', () => loadPlace(state.location, { force: true }));
     $('[data-act="assistant"]')?.addEventListener('click', async () => (await import('../app.js')).openAssistant());
     const clock = $('[data-clock]'); if (clock) unbindClock = bindClock(clock, () => state.weather?.utcOffsetSeconds);
@@ -312,7 +368,7 @@ function welcome() {
 function wireWelcome() {
     $('[data-act="search"]')?.addEventListener('click', () => document.querySelector('#search-input')?.focus());
     $('[data-act="locate"]')?.addEventListener('click', () => document.querySelector('#btn-locate')?.click());
-    root.addEventListener('click', (e) => { const b = e.target.closest('[data-place]'); if (b) { const p = POPULAR.find(x => x.id === b.dataset.place); fav.pushRecent(p); loadPlace({ ...p, source: 'search' }); } });
+    root.onclick = (e) => { const b = e.target.closest('[data-place]'); if (b) { const p = POPULAR.find(x => x.id === b.dataset.place); if (p) { fav.pushRecent(p); loadPlace({ ...p, source: 'search' }); } } };
 }
 function errorState() {
     return `<div class="status" role="alert">${ui('cloudOff')}<div class="status__title">${esc(t('load.down', 'Weather services are unreachable'))}</div><p class="status__text">${esc(t('load.downText', 'Open-Meteo, MET Norway and the fallbacks did not answer. Check your connection — or this may be a temporary outage.'))}</p><div class="row-flex"><button class="btn btn--primary" type="button" data-act="retry">${ui('refresh')} ${esc(t('load.retry', 'Try again'))}</button><button class="btn" type="button" data-act="settings">${ui('settings')} ${esc(t('settings.title', 'Settings'))}</button></div>${(state.errors || []).length ? `<p class="dim mono">${esc(state.errors.join(' · '))}</p>` : ''}</div>`;

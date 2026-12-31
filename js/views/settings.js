@@ -7,7 +7,8 @@ import { $, $$, esc, toast } from '../core/dom.js';
 import { bus } from '../core/store.js';
 import { t, LOCALES, setLocale, detectLocale } from '../core/i18n.js';
 import { settings } from '../core/settings.js';
-import { consentState, grantConsent, denyConsent, eraseEverything } from '../core/storage.js';
+import { consentState, grantConsent, denyConsent, eraseEverything, storageUsage } from '../core/storage.js';
+import { cacheClear } from '../data/cache.js';
 import { ui } from '../icons.js';
 import { go } from '../core/router.js';
 import { requestPermission, permission, sendTest } from '../ui/notify.js';
@@ -48,7 +49,10 @@ const E = {
     'settings.notifySevere.l': 'Severe weather', 'settings.notifySevere.h': 'Official severe alerts and severe forecast advisories for your place.',
     'settings.notifyChange.l': 'Big forecast changes', 'settings.notifyChange.h': 'When today’s or tomorrow’s high shifts by several degrees, or storms appear.',
     'settings.notifyTest.l': 'Test', 'settings.notifyTest.h': 'Check that notifications are working.', 'settings.notifyTestBtn': 'Send test', 'settings.notifySent': 'Test notification sent', 'settings.notifyFail': 'Notifications are not permitted',
-    'settings.privacy.d': 'BloodyWeather has no cookies, no analytics and no server. Storage is opt-in.',
+    'settings.privacy.d': 'BloodyWeather has no cookies, no analytics and no server. Storage is opt-in and coordinates are rounded before they leave the device.',
+    'settings.ipFallback.l': 'Approximate location by IP', 'settings.ipFallback.h': 'When GPS is denied or fails, ask ipwho.is for a city-level position (one request). Off by default — nothing is sent.',
+    'settings.storageUse.l': 'Stored on this device', 'settings.storageUse.v': '{n} keys · {kb} KB',
+    'settings.eraseCache.l': 'Cached weather', 'settings.eraseCache.h': 'Removes cached forecast responses. Settings and favorites stay.', 'settings.eraseCacheBtn': 'Erase cached weather', 'settings.eraseCacheDone': 'Cached weather erased',
     'settings.storage.l': 'Local storage',
     'settings.storage.granted': 'Preferences, favorites and the last weather are saved in this browser only.', 'settings.storage.denied': 'Nothing is stored. Settings last for this session only.', 'settings.storage.ask': 'Nothing is stored until you allow it.',
     'settings.erase.l': 'Erase data', 'settings.erase.h': 'Removes settings, favorites, caches and the consent answer.', 'settings.eraseBtn': 'Erase all local data', 'settings.eraseConfirm': 'Erase all BloodyWeather data on this device (settings, favorites, caches, consent)?',
@@ -87,6 +91,7 @@ function render() {
     const p = permission();
     const NOTIFY_BTN = { default: T('settings.notify.enable'), granted: T('settings.notify.on'), denied: T('settings.notify.denied'), unsupported: T('settings.notify.unsupported') };
     const CONSENT_TEXT = { granted: T('settings.storage.granted'), denied: T('settings.storage.denied'), ask: T('settings.storage.ask') };
+    const use = storageUsage();
     root.innerHTML = `
       <div class="view__head"><div><h2 class="view__title">${esc(T('settings.title'))}</h2><p class="view__sub">${esc(T('settings.sub'))}</p></div><div class="view__tools"><button class="btn btn--sm" type="button" data-act="home">${ui('home')} ${esc(t('a.back', 'Back to dashboard'))}</button></div></div>
       <nav class="settings-nav" aria-label="${esc(t('settings.sections', 'Sections'))}">${['appearance', 'units', 'data', 'globe', 'sound', 'notify', 'privacy', 'assistant', 'about'].map((id, i) => `<a href="#/settings" data-jump="${id}">${String(i + 1).padStart(2, '0')} ${esc(T('settings.sec.' + id))}</a>`).join('')}</nav>
@@ -123,17 +128,20 @@ function render() {
             row('settings.notifyEnable.l', 'settings.notifyEnable.h', `<button class="btn btn--sm" type="button" data-act="notify">${ui('bell')} ${esc(NOTIFY_BTN[p] || p)}</button>`)
             + row('settings.notifySevere.l', 'settings.notifySevere.h', sw('notifySevere', T('settings.notifySevere.l')))
             + row('settings.notifyChange.l', 'settings.notifyChange.h', sw('notifyChange', T('settings.notifyChange.l')))
-            + row('settings.notifyTest.l', 'settings.notifyTest.h', `<button class="btn btn--sm" type="button" data-act="notify-test" ${Notification.permission !== 'granted' ? 'disabled' : ''}>${ui('play')} ${esc(T('settings.notifyTestBtn'))}</button>`))}</div>
+            + row('settings.notifyTest.l', 'settings.notifyTest.h', `<button class="btn btn--sm" type="button" data-act="notify-test" ${p !== 'granted' ? 'disabled' : ''}>${ui('play')} ${esc(T('settings.notifyTestBtn'))}</button>`))}</div>
         <div class="settings-card glass">${section('privacy', '07', 'settings.sec.privacy', 'settings.privacy.d',
             `<div class="row"><div class="row__text"><span class="row__title">${esc(T('settings.storage.l'))}</span><span class="hint">${esc(CONSENT_TEXT[consentState()])}</span></div><div class="row-flex">${consentState() !== 'granted' ? `<button class="btn btn--sm" type="button" data-act="consent-yes">${esc(t('consent.yes', 'Remember me'))}</button>` : ''}${consentState() !== 'denied' ? `<button class="btn btn--sm" type="button" data-act="consent-no">${esc(t('consent.no', 'Store nothing'))}</button>` : ''}</div></div>`
-            + `<p class="muted" style="font-size:0.875rem"><b>${esc(t('privacy.requests', 'Network requests'))}</b> — ${esc(t('privacy.requestsText', 'made by your browser directly to Open-Meteo, MET Norway, api.weather.gov (US), RainViewer, CARTO (map tiles), BigDataCloud, ipwho.is (only if GPS fails) and wttr.in. Sent with no cookies and no referrer. No proxy, no analytics, no CDN.'))}</p>`
+            + `<p class="muted" style="font-size:0.875rem"><b>${esc(t('privacy.requests', 'Network requests'))}</b> — ${esc(t('privacy.requestsText', 'made by your browser directly to Open-Meteo, MET Norway, api.weather.gov (US), RainViewer, CARTO (map tiles), BigDataCloud and wttr.in. ipwho.is is asked only if you turn on the IP option below. Coordinates are rounded to about 110 m before any request. Sent with no cookies and no referrer. No proxy, no analytics, no CDN.'))}</p>`
+            + row('settings.ipFallback.l', 'settings.ipFallback.h', sw('ipFallback', T('settings.ipFallback.l')))
+            + row('settings.storageUse.l', '', `<span class="chip mono" data-storage-use>${esc(T('settings.storageUse.v', { n: use.keys, kb: (use.bytes / 1024).toFixed(1) }))}</span>`)
+            + row('settings.eraseCache.l', 'settings.eraseCache.h', `<button class="btn btn--sm" type="button" data-act="erase-cache">${ui('trash')} ${esc(T('settings.eraseCacheBtn'))}</button>`)
             + row('settings.erase.l', 'settings.erase.h', `<button class="btn btn--sm btn--danger" type="button" data-act="erase">${ui('trash')} ${esc(T('settings.eraseBtn'))}</button>`)
             + `<div class="row-flex"><button class="btn btn--sm" type="button" data-act="legal" data-doc="privacy">${ui('shield')} ${esc(t('legal.privacy', 'Privacy notice'))}</button><button class="btn btn--sm" type="button" data-act="legal" data-doc="terms">${ui('list')} ${esc(t('legal.terms', 'Terms of service'))}</button></div>`)}</div>
         <div class="settings-card glass">${section('assistant', '08', 'settings.sec.assistant', 'settings.assistant.d',
             `<p class="muted" style="font-size:0.875rem">${esc(t('settings.assistant.rules', 'Default: a rule engine on this device. It quotes the loaded forecast, works offline and sends nothing anywhere.'))}</p>
              <div class="callout" style="font-size:0.875rem">${esc(t('settings.assistant.warn', 'Optional — bring your own model: the question and a weather summary go to the HTTPS endpoint you enter, with your key. BloodyWeather never sees it. Leave empty for full privacy.'))}</div>
              <label class="field"><span class="label">${esc(t('settings.assistant.url', 'Endpoint URL (OpenAI-compatible, https)'))}</span><input class="input" type="url" placeholder="https://api.example.com/v1/chat/completions" value="${esc(settings.get('aiEndpoint'))}" data-ai="aiEndpoint" autocomplete="off" inputmode="url"></label>
-             <label class="field"><span class="label">${esc(t('settings.assistant.key', 'API key (stored on this device only, never in code)'))}</span><input class="input" type="password" value="${esc(settings.get('aiKey'))}" data-ai="aiKey" autocomplete="off"></label>
+             <label class="field"><span class="label">${esc(t('settings.assistant.key', 'API key (stored on this device only, never in code)'))}</span><input class="input" type="password" value="" placeholder="${settings.get('aiKey') ? '•••••••• (saved)' : ''}" data-ai="aiKey" autocomplete="off"></label>
              <label class="field"><span class="label">${esc(t('settings.assistant.model', 'Model name'))}</span><input class="input" type="text" value="${esc(settings.get('aiModel'))}" data-ai="aiModel" placeholder="gpt-4o-mini / glm-4-flash …"></label>
              <div class="row-flex"><button class="btn btn--sm" type="button" data-act="ai-clear">${esc(T('settings.assistant.clear'))}</button><span class="dim" data-ai-state>${settings.get('aiEndpoint') ? esc(T('settings.assistant.active')) : esc(T('settings.assistant.inactive'))}</span></div>`)}</div>
         <div class="settings-card glass">${section('about', '09', 'settings.sec.about', 'settings.about.d',
@@ -149,7 +157,7 @@ function render() {
              </tbody></table>
              <p class="dim" style="font-size:0.8125rem">${esc(t('about.credits', 'Garden, roast engine, ambient synth, settings structure and legal reader are ported from Ghost Weather (UCXP Project).'))}</p>
              <div class="row-flex" style="gap:6px;font-size:0.8125rem"><span class="kbd">/</span> ${esc(t('keys.search', 'search'))} <span class="kbd">g</span> ${esc(t('nav.globe', 'Globe'))} <span class="kbd">r</span> ${esc(t('nav.radar', 'Radar'))} <span class="kbd">f</span> ${esc(t('nav.forecast', 'Forecast'))} <span class="kbd">e</span> ${esc(t('nav.garden', 'Garden'))} <span class="kbd">c</span> ${esc(t('compare.title', 'Compare'))} <span class="kbd">a</span> ${esc(t('assistant.title', 'Assistant'))} <span class="kbd">s</span> ${esc(T('settings.title'))}</div>
-             <p class="dim mono">v6.0 · ${esc(t('about.build', 'static build, no server'))}</p>`)}</div>
+             <p class="dim mono">v4.1.0 · ${esc(t('about.build', 'static build, no server'))}</p>`)}</div>
       </div>`;
     root.querySelectorAll('.range').forEach(r => r.style.setProperty('--pct', ((r.value - r.min) / ((r.max - r.min) || 1) * 100) + '%'));
 }
@@ -171,6 +179,7 @@ function onClick(e) {
         case 'notify-test': sendTest().then(ok => toast(ok ? T('settings.notifySent') : T('settings.notifyFail'))); break;
         case 'consent-yes': grantConsent(); render(); toast(t('consent.granted', 'Saved on this device only')); break;
         case 'consent-no': denyConsent(); render(); toast(t('consent.denied', 'Nothing will be stored.')); break;
+        case 'erase-cache': cacheClear(); render(); toast(T('settings.eraseCacheDone')); break;
         case 'erase': if (confirm(T('settings.eraseConfirm'))) { eraseEverything(); location.reload(); } break;
         case 'legal': openLegal(b.dataset.doc); break;
         case 'ai-clear': settings.set('aiEndpoint', ''); settings.set('aiKey', ''); settings.set('aiModel', ''); render(); break;
@@ -185,7 +194,9 @@ function onInput(e) {
     const s = e.target;
     if (s.dataset.rangeSetting) { s.style.setProperty('--pct', (s.value * 100) + '%'); settings.set(s.dataset.rangeSetting, +s.value); }
     if (s.dataset.ai) {
+        if (s.dataset.ai === 'aiKey' && !s.value.trim()) return; // never overwrite a saved key with an empty box
         settings.set(s.dataset.ai, s.value.trim());
+        if (s.dataset.ai === 'aiKey') { s.value = ''; s.placeholder = '•••••••• (saved)'; }
         const st = $('[data-ai-state]', root); if (st) st.textContent = settings.get('aiEndpoint') ? T('settings.assistant.active') : T('settings.assistant.inactive');
     }
 }
