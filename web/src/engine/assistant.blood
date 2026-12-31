@@ -1,0 +1,153 @@
+namespace wx.assistant
+
+// On-device assistant intent detection — runs in Blood, no model, no network.
+
+fn lower(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    let n = s.len()
+    let start: u64 = 0
+    let pending = false
+    while i < n {
+        let c = s.byte(i)
+        if c >= 65 && c <= 90 {
+            if pending { out.push(s[start..i]); pending = false }
+            out.push(lower_byte(c + 32))
+            start = i + 1
+        } else {
+            if !pending { start = i; pending = true }
+        }
+        i = i + 1
+    }
+    if pending { out.push(s[start..n]) }
+    out
+}
+
+fn lower_byte(c: u8) -> str {
+    match c {
+        97 => "a"
+        98 => "b"
+        99 => "c"
+        100 => "d"
+        101 => "e"
+        102 => "f"
+        103 => "g"
+        104 => "h"
+        105 => "i"
+        106 => "j"
+        107 => "k"
+        108 => "l"
+        109 => "m"
+        110 => "n"
+        111 => "o"
+        112 => "p"
+        113 => "q"
+        114 => "r"
+        115 => "s"
+        116 => "t"
+        117 => "u"
+        118 => "v"
+        119 => "w"
+        120 => "x"
+        121 => "y"
+        122 => "z"
+        _ => "0"
+    }
+}
+
+fn tokens_of(s: str) -> Vec<str> {
+    let low = lower(s)
+    let toks: Vec<str> = Vec.new()
+    let n = low.len()
+    let i: u64 = 0
+    let start: u64 = 0
+    let in_word = false
+    while i < n {
+        let c = low.byte(i)
+        let w = (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+        if w {
+            if !in_word { start = i; in_word = true }
+        } else {
+            if in_word { toks.push(low[start..i].clone()); in_word = false }
+        }
+        i = i + 1
+    }
+    if in_word { toks.push(low[start..n].clone()) }
+    toks
+}
+
+fn starts(s: str, p: str) -> bool {
+    if s.len() < p.len() { return false }
+    let i: u64 = 0
+    while i < p.len() {
+        if s.byte(i) != p.byte(i) { return false }
+        i = i + 1
+    }
+    true
+}
+
+fn has(toks: Vec<str>, w: str) -> bool {
+    loop (i: u64 = 0) {
+        if i >= toks.len() { break }
+        if toks[i] == w { return true }
+        continue(i + 1)
+    }
+    false
+}
+
+fn has_prefix(toks: Vec<str>, p: str) -> bool {
+    loop (i: u64 = 0) {
+        if i >= toks.len() { break }
+        if starts(toks[i], p) { return true }
+        continue(i + 1)
+    }
+    false
+}
+
+fn any_eq(toks: Vec<str>, list: str) -> bool {
+    let words = list.split(",")
+    loop (i: u64 = 0) {
+        if i >= words.len() { break }
+        if has(toks, words[i]) { return true }
+        continue(i + 1)
+    }
+    false
+}
+
+fn any_prefix(toks: Vec<str>, list: str) -> bool {
+    let words = list.split(",")
+    loop (i: u64 = 0) {
+        if i >= words.len() { break }
+        if has_prefix(toks, words[i]) { return true }
+        continue(i + 1)
+    }
+    false
+}
+
+fn pair(toks: Vec<str>, a: str, b: str) -> bool {
+    if !has(toks, a) || !has(toks, b) { return false }
+    true
+}
+
+pub fn intent(query: str) -> str {
+    let toks = tokens_of(query)
+    if toks.len() == 0 { return "now" }
+    if any_eq(toks, "hi,hello,hey,yo") && (toks[0] == "hi" || toks[0] == "hello" || toks[0] == "hey" || toks[0] == "yo") { return "greet" }
+    if has(toks, "help") || (has(toks, "what") && has(toks, "can") && has(toks, "you")) || pair(toks, "how", "do") { return "help" }
+    if any_prefix(toks, "rain,precip,drizzle,shower,snow") || any_eq(toks, "wet,umbrella") { return "rain" }
+    if any_prefix(toks, "outfit,wear,cloth,dress") || any_eq(toks, "jacket,coat") { return "outfit" }
+    if any_prefix(toks, "alert,warn,advis,storm,tornado,hurricane,flood") || has(toks, "severe") { return "alerts" }
+    if has(toks, "uv") || any_prefix(toks, "sunburn,sunscreen,burn") || (has(toks, "sun") && (has(toks, "screen") || has(toks, "protection"))) { return "uv" }
+    if any_prefix(toks, "wind,gust,breez") { return "wind" }
+    if any_eq(toks, "air,aqi,quality,smog,pollen") || has_prefix(toks, "pollution") || has(toks, "pm") || has_prefix(toks, "pm2") || has_prefix(toks, "pm10") { return "aqi" }
+    if any_eq(toks, "sunrise,sunset,sun,daylight,dusk,dawn") || pair(toks, "golden", "hour") { return "sun" }
+    if any_prefix(toks, "feel,chill,humid") || pair(toks, "heat", "index") { return "feel" }
+    if any_prefix(toks, "compare,versus") || has(toks, "vs") || pair(toks, "difference", "between") || any_eq(toks, "warmer,colder") { return "compare" }
+    if any_prefix(toks, "radar,doppler,satellite,reflectivity") { return "radar" }
+    if any_prefix(toks, "garden,plant,grow,roast") { return "garden" }
+    if any_eq(toks, "tomorrow,tmr") { return "tomorrow" }
+    if any_prefix(toks, "week,upcoming") || pair(toks, "10", "day") || pair(toks, "ten", "day") || has(toks, "forecast") || any_eq(toks, "monday,tuesday,wednesday,thursday,friday,saturday,sunday") { return "week" }
+    if any_eq(toks, "best,run,cycle,ride,picnic,beach,bbq") || any_prefix(toks, "outdoor,walk,cycling,hik") { return "best" }
+    if any_eq(toks, "now,today,current,outside,temperature,temp,weather") || pair(toks, "right", "now") { return "now" }
+    "now"
+}

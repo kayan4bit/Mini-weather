@@ -1,0 +1,23 @@
+namespace wx.run
+
+fn clamp01(v: f64) -> f64 {
+    if v < 0.0 { return 0.0 }
+    if v > 1.0 { return 1.0 }
+    v
+}
+
+// 0..100 running comfort from temperature, wind and rain chance.
+pub fn score(t: f64, wind: f64, pop: f64) -> i64 {
+    let temp_pen = if t < 5.0 { (5.0 - t) / 25.0 } else { if t > 22.0 { (t - 22.0) / 18.0 } else { 0.0 } }
+    let wind_pen = if wind > 25.0 { (wind - 25.0) / 60.0 } else { 0.0 }
+    let rain_pen = pop / 130.0
+    let s = 100.0 - temp_pen * 60.0 - wind_pen * 40.0 - rain_pen * 70.0
+    (clamp01(s / 100.0) * 100.0).round().to_i64()
+}
+
+pub fn label(score: i64) -> str {
+    if score >= 80 { return "Great for a run" }
+    if score >= 60 { return "Good for a run" }
+    if score >= 40 { return "Short run only" }
+    "Better inside today"
+}

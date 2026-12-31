@@ -1,0 +1,23 @@
+namespace wx.laundry
+
+fn clamp(v: f64) -> f64 {
+    if v < 0.0 { return 0.0 }
+    if v > 100.0 { return 100.0 }
+    v
+}
+
+// 0..100 drying power of the air from humidity, wind, cloud and rain chance.
+pub fn score(rh: f64, wind: f64, cloud: f64, pop: f64) -> i64 {
+    let dry = 100.0 - rh
+    let breeze = if wind > 30.0 { 30.0 } else { wind }
+    let sun = (100.0 - cloud) * 0.25
+    let rain = pop * 0.5
+    clamp(dry * 0.55 + breeze * 0.8 + sun - rain).round().to_i64()
+}
+
+pub fn label(score: i64) -> str {
+    if score >= 70 { return "Great drying day" }
+    if score >= 45 { return "Will dry slowly" }
+    if score >= 25 { return "Damp air. Use the dryer." }
+    "Keep the laundry inside"
+}

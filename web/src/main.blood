@@ -1,0 +1,1362 @@
+namespace app
+
+// BloodyWeather 5.0 — the whole website, written in Blood with Blood Native.
+// No JavaScript in the app: this file (plus the wx.* Blood engine) compiles to
+// WebAssembly and Blood Native's web runtime draws the views on the page.
+//
+// Views: Now · Hours · 7 Days · Lab · More. All data comes straight from
+// Open-Meteo. ipwho.is is asked only when the user taps the IP button.
+// Saved place, saved cities, units and theme stay in this browser only.
+
+@derive(Eq, std.Json)
+pub struct DayRow { pub d: str = "", pub code: u64 = 0, pub hi: i64 = 0, pub lo: i64 = 0, pub pp: i64 = 0, pub sr: str = "", pub ss: str = "", pub uv: i64 = 0, pub rain: f64 = 0.0 }
+
+@derive(Eq, std.Json)
+pub struct HourRow { pub t: str = "", pub temp: i64 = 0, pub code: u64 = 0, pub pp: i64 = 0, pub rain: bool = false }
+
+@derive(Eq, std.Json)
+pub struct AlertRow { pub title: str = "", pub detail: str = "", pub severe: bool = false, pub kind: u64 = 0 }
+
+@derive(Eq, std.Json)
+pub struct LabRow { pub title: str = "", pub detail: str = "" }
+
+@derive(Eq, std.Json)
+pub struct PlaceRow { pub label: str = "", pub lat: f64 = 0.0, pub lon: f64 = 0.0 }
+
+@derive(Eq, std.Json)
+pub struct State {
+    stage: str = "welcome"        // welcome | fetching | ready | error
+    tab: u64 = 0
+    light: bool = false
+    unit_f: bool = false
+    wind_mph: bool = false
+    error: str = ""
+    notice: str = ""
+    place: str = ""
+    lat: f64 = 0.0
+    lon: f64 = 0.0
+    temp: f64 = 0.0
+    feels: f64 = 0.0
+    code: u64 = 0
+    is_day: bool = true
+    wind: f64 = 0.0
+    wind_dir: f64 = 0.0
+    gusts: f64 = 0.0
+    humidity: f64 = 0.0
+    precip: f64 = 0.0
+    pressure: f64 = 0.0
+    cloud: f64 = 0.0
+    vis: f64 = 0.0
+    uv: f64 = 0.0
+    dew: f64 = 0.0
+    pop_now: i64 = 0
+    ptrend: str = ""
+    feels_note: str = ""
+    updated: str = ""
+    today: str = ""
+    days: Vec<DayRow> = []
+    hours: Vec<HourRow> = []
+    alerts: Vec<AlertRow> = []
+    lab: Vec<LabRow> = []
+    best_day: str = ""
+    aqi: i64 = -1
+    air: str = ""
+    air_tried: bool = false
+    place_q: str = ""
+    results: Vec<PlaceRow> = []
+    looking: bool = false
+    place_err: str = ""
+    favs: Vec<PlaceRow> = []
+    ip_wait: bool = false
+    tried_restore: bool = false
+}
+
+@derive(Eq)
+pub enum Msg {
+    Query(str)
+    Search
+    Searched(bool, str)
+    Pick(u64)
+    Refresh
+    Loaded(bool, str)
+    Air(bool, str)
+    Tab(u64)
+    Theme
+    Unit
+    WindUnit
+    Share
+    Copy
+    AddFav
+    OpenFav(u64)
+    DelFav(u64)
+    AskErase
+    EraseYes
+    Retry
+    LocateIp
+    IpDone(bool, str)
+    Restored(bool, str)
+    OpenOm
+}
+
+@derive(std.Json)
+struct Saved { label: str = "", lat: f64 = 0.0, lon: f64 = 0.0, light: bool = false, unit_f: bool = false, wind_mph: bool = false, favs: Vec<PlaceRow> = [] }
+
+@derive(std.Json)
+struct GeoRow { name: str = "", latitude: f64 = 0.0, longitude: f64 = 0.0, admin1: str = "", country: str = "" }
+@derive(std.Json)
+struct SearchOut { results: Vec<GeoRow> = [] }
+@derive(std.Json)
+struct AirOut { current: AirCur }
+@derive(std.Json)
+struct AirCur { us_aqi: f64 }
+@derive(std.Json)
+struct IpPlaceRow { name: str = "", admin1: str = "", country: str = "", country_code: str = "", latitude: f64 = 0.0, longitude: f64 = 0.0, label: str = "" }
+
+const BLOOD: native.Color = native.rgb(0xD71921)
+const ROSE: native.Color = native.rgb(0xFF3B30)
+const AMBER: native.Color = native.rgb(0xFFB000)
+
+// ————————— palette (dark = pure black dot matrix, light = paper) —————————
+
+fn bgc(l: bool) -> native.Color { if l { native.rgb(0xF2F2EE) } else { native.rgb(0x000000) } }
+fn card(l: bool) -> native.Color { if l { native.rgb(0xF2F2EE) } else { native.rgb(0x000000) } }
+fn card2(l: bool) -> native.Color { if l { native.rgb(0xE4E4DE) } else { native.rgb(0x141414) } }
+fn line(l: bool) -> native.Color { if l { native.rgb(0xB8B8B1) } else { native.rgb(0x3A3A3A) } }
+fn line2(l: bool) -> native.Color { if l { native.rgb(0x7A7A74) } else { native.rgb(0x6A6A6A) } }
+fn ink(l: bool) -> native.Color { if l { native.rgb(0x0A0A0A) } else { native.rgb(0xF5F5F2) } }
+fn ink2(l: bool) -> native.Color { if l { native.rgb(0x3A3A38) } else { native.rgb(0xB8B8B3) } }
+fn ink3(l: bool) -> native.Color { if l { native.rgb(0x63635D) } else { native.rgb(0x8A8A86) } }
+fn inv(l: bool) -> native.Color { if l { native.rgb(0xF5F5F2) } else { native.rgb(0x000000) } }
+
+// ————————— small helpers —————————
+
+fn urlencode(s: str) -> str {
+    let out = ""
+    loop (i: u64 = 0) {
+        if i >= s.len() { break }
+        let c = s.byte(i)
+        let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95 || c == 46 || c == 126
+        if ok { out.push(s[i..i+1]) } else { out.push("%${hex2(c)}") }
+        continue(i + 1)
+    }
+    out
+}
+
+fn hex2(c: u8) -> str {
+    let hi = (c / 16) & 15
+    let lo = c & 15
+    "${dig(hi)}${dig(lo)}"
+}
+
+fn dig(n: u8) -> str {
+    match n {
+        0 => "0"
+        1 => "1"
+        2 => "2"
+        3 => "3"
+        4 => "4"
+        5 => "5"
+        6 => "6"
+        7 => "7"
+        8 => "8"
+        9 => "9"
+        10 => "A"
+        11 => "B"
+        12 => "C"
+        13 => "D"
+        14 => "E"
+        _ => "F"
+    }
+}
+
+fn round3(x: f64) -> f64 { (x * 1000.0).round() / 1000.0 }
+
+// Three-decimal coordinate text for URLs (e.g. 52.520). Rounds to about 110 m.
+fn coord(x: f64) -> str {
+    let n = (x * 1000.0).round().to_i64()
+    let neg = n < 0
+    let a = if neg { -n } else { n }
+    let ip = a / 1000
+    let fp = a % 1000
+    let sign = if neg { "-" } else { "" }
+    let frac = if fp < 10 { "00${fp}" } else if fp < 100 { "0${fp}" } else { "${fp}" }
+    "${sign}${ip}.${frac}"
+}
+fn valid_lat(x: f64) -> bool { x >= -90.0 && x <= 90.0 }
+fn valid_lon(x: f64) -> bool { x >= -180.0 && x <= 180.0 }
+fn good_coords(lat: f64, lon: f64) -> bool { valid_lat(lat) && valid_lon(lon) && !(lat == 0.0 && lon == 0.0) }
+
+fn td(f: bool, c: f64) -> str { wx.fmt.temp_str(c, f) }
+fn wt(mph: bool, kmh: f64) -> str {
+    if mph {
+        let v = (kmh * 0.621371).round().to_i64()
+        return "${v} mph"
+    }
+    let v2 = kmh.round().to_i64()
+    "${v2} km/h"
+}
+
+fn score_label(n: i64) -> str {
+    if n >= 75 { return "Great" }
+    if n >= 50 { return "OK" }
+    if n >= 25 { return "Short only" }
+    "Stay in"
+}
+
+fn adv_title(kind: u64) -> str {
+    match kind {
+        0 => "Thunderstorms"
+        1 => "Strong wind gusts"
+        2 => "High wind"
+        3 => "Extreme heat"
+        4 => "Extreme cold"
+        5 => "Icy conditions"
+        6 => "Heavy rain"
+        7 => "Snow"
+        8 => "Fog"
+        9 => "High UV"
+        10 => "Poor air quality"
+        11 => "Big temperature shift tomorrow"
+        12 => "Rain tomorrow"
+        _ => "Weather advisory"
+    }
+}
+
+fn adv_detail(kind: u64, v0: f64, v1: f64) -> str {
+    match kind {
+        0 => "Thunderstorms are possible in the next hours. Stay indoors when you hear thunder."
+        1 => "Gusts up to ${v0.round().to_i64()} km/h in the next 12 hours."
+        2 => "Wind up to ${v0.round().to_i64()} km/h."
+        3 => "Feels like ${v0.round().to_i64()}°C, high ${v1.round().to_i64()}°C. Stay cool and drink water."
+        4 => "Feels like ${v0.round().to_i64()}°C. Cover skin and limit time outside."
+        5 => "Freezing rain or drizzle possible. Watch for ice."
+        6 => "About ${v0.round().to_i64()} mm of rain expected today."
+        7 => "Snow is in the forecast."
+        8 => "Low visibility from fog."
+        9 => "UV index ${v0.round().to_i64()}. Use sunscreen and shade."
+        10 => "US AQI ${v0.round().to_i64()}."
+        11 => "Tomorrow's high changes by ${v0.round().to_i64()}°C."
+        12 => "${v0.round().to_i64()}% chance of rain tomorrow, about ${v1.round().to_i64()} mm."
+        _ => "Forecast-derived advisory."
+    }
+}
+
+fn day_name(d: str, today: str) -> str {
+    let diff = wx.fmt.day_diff(d, today)
+    if diff == 0 { return "Today" }
+    if diff == 1 { return "Tomorrow" }
+    d.clone()
+}
+
+// Weekday name for later days: Today, Tomorrow, then Mon..Sun.
+fn short_day(d: str, today: str) -> str {
+    let diff = wx.fmt.day_diff(d, today)
+    if diff == 0 { return "Today" }
+    if diff == 1 { return "Tomorrow" }
+    if d.len() < 10 { return d.clone() }
+    let y = wx.chrono.num_of(d, 0, 4)
+    let m = wx.chrono.num_of(d, 5, 7)
+    let dd = wx.chrono.num_of(d, 8, 10)
+    let z = wx.chrono.days_from_civil(y, m, dd)
+    let wd = ((z + 4) % 7 + 7) % 7
+    match wd {
+        0 => "Sun".clone()
+        1 => "Mon".clone()
+        2 => "Tue".clone()
+        3 => "Wed".clone()
+        4 => "Thu".clone()
+        5 => "Fri".clone()
+        _ => "Sat".clone()
+    }
+}
+
+fn forecast_url(lat: f64, lon: f64) -> str {
+    let la = coord(lat)
+    let lo = coord(lon)
+    "https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day,pressure_msl&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,daylight_duration,sunshine_duration,uv_index_max,precipitation_sum,rain_sum,snowfall_sum,precipitation_hours,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant&timezone=auto&forecast_days=7"
+}
+
+fn parse_bundle(text: str) -> Option<wx.providers.Bundle> {
+    let b = wx.providers.normalize_open_meteo(text) catch { _ => { return .None } }
+    .Some(b)
+}
+
+fn share_text(s: State) -> str {
+    let air = if s.aqi >= 0 { " Air quality: US AQI ${s.aqi} (${s.air})." } else { "" }
+    let hi = if s.days.len() > 0 { " High ${td(s.unit_f, s.days[0].hi.to_f64())}, low ${td(s.unit_f, s.days[0].lo.to_f64())}." } else { "" }
+    "BloodyWeather · ${s.place}: ${td(s.unit_f, s.temp)} (feels ${td(s.unit_f, s.feels)}), ${wx.icon.desc(s.code)}.${hi} Wind ${wt(s.wind_mph, s.wind)}, humidity ${s.humidity.round().to_i64()}%.${air} Data: Open-Meteo. Forecast advisory only, not an official warning."
+}
+
+fn saved_of(s: State) -> Saved {
+    let cp: Vec<PlaceRow> = []
+    let i: u64 = 0
+    while i < s.favs.len() {
+        let f = s.favs[i]
+        cp.push(PlaceRow { label: f.label.clone(), lat: f.lat, lon: f.lon })
+        i = i + 1
+    }
+    Saved { label: s.place.clone(), lat: round3(s.lat), lon: round3(s.lon), light: s.light, unit_f: s.unit_f, wind_mph: s.wind_mph, favs: cp }
+}
+
+fn save(s: State, mut cmds: native.Cmds<Msg>) {
+    let text = std.json.encode(saved_of(s))
+    cmds.save("bw", text)
+}
+
+fn add_notice(s: State, text: str) -> str {
+    if s.notice.len() > 0 { "${s.notice} ${text}" } else { text.clone() }
+}
+
+// ————————— update —————————
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
+    match move msg {
+        .Query(v) => { s.place_q = v; s.place_err = "" }
+        .Search => {
+            if s.place_q.trim().len() == 0 {
+                s.place_err = "Type a city name first."
+            } else {
+                s.looking = true
+                s.place_err = ""
+                s.results = []
+            }
+        }
+        .Searched(ok, body) => {
+            s.looking = false
+            s.results = []
+            if !ok {
+                s.place_err = "Could not search places. Check your connection and try again."
+            } else {
+                let r = std.json.decode<SearchOut>(body) catch { _ => SearchOut {} }
+                let i: u64 = 0
+                while i < r.results.len() && s.results.len() < 6 {
+                    let g = r.results[i]
+                    if good_coords(g.latitude, g.longitude) && g.name.len() > 0 {
+                        let a = if g.admin1.len() > 0 && g.admin1 != g.name { ", ${g.admin1}" } else { "" }
+                        let c = if g.country.len() > 0 { ", ${g.country}" } else { "" }
+                        s.results.push(PlaceRow { label: "${g.name}${a}${c}", lat: g.latitude, lon: g.longitude })
+                    }
+                    i = i + 1
+                }
+                if s.results.len() == 0 { s.place_err = "No places found. Try a different name." }
+            }
+        }
+        .Pick(i) => {
+            if i < s.results.len() {
+                let p = s.results[i]
+                s.place = p.label.clone()
+                s.lat = round3(p.lat)
+                s.lon = round3(p.lon)
+                s.results = []
+                s.place_q = ""
+                s.place_err = ""
+                s.stage = "fetching"
+                s.error = ""
+                s.notice = ""
+                s.aqi = -1
+                s.air = ""
+                s.air_tried = false
+                s.tab = 0
+                save(s, mut cmds)
+                cmds.haptic(.Light)
+            }
+        }
+        .LocateIp => {
+            if !s.ip_wait {
+                s.ip_wait = true
+                s.place_err = ""
+            }
+        }
+        .IpDone(ok, body) => {
+            s.ip_wait = false
+            if !ok {
+                s.place_err = "The IP location service did not answer. Search for a city instead."
+            } else {
+                let js = wx.geo.ip_from_json(body)
+                if js.len() == 0 {
+                    s.place_err = "No approximate location for this network. Search for a city instead."
+                } else {
+                    let p = std.json.decode<IpPlaceRow>(js) catch { _ => IpPlaceRow {} }
+                    if !good_coords(p.latitude, p.longitude) {
+                        s.place_err = "The IP location answer was not usable. Search for a city instead."
+                    } else {
+                        let base = if p.label.len() > 0 { p.label.clone() } else { "Approximate location".clone() }
+                        s.place = "${base} (approx. IP)"
+                        s.lat = round3(p.latitude)
+                        s.lon = round3(p.longitude)
+                        s.stage = "fetching"
+                        s.error = ""
+                        s.place_err = ""
+                        s.notice = ""
+                        s.aqi = -1
+                        s.air = ""
+                        s.air_tried = false
+                        s.tab = 0
+                        save(s, mut cmds)
+                    }
+                }
+            }
+        }
+        .Refresh => {
+            if s.stage == "ready" {
+                s.stage = "fetching"
+                s.notice = ""
+                if s.aqi < 0 { s.air_tried = false }
+            }
+        }
+        .Retry => {
+            s.error = ""
+            s.notice = ""
+            if good_coords(s.lat, s.lon) {
+                s.stage = "fetching"
+                s.aqi = -1
+                s.air = ""
+                s.air_tried = false
+            } else {
+                s.stage = "welcome"
+            }
+        }
+        .Loaded(ok, body) => {
+            if !ok {
+                if s.days.len() > 0 {
+                    s.stage = "ready"
+                    s.notice = "Could not refresh. Showing the last forecast."
+                } else {
+                    s.stage = "error"
+                    s.error = "Could not reach Open-Meteo. Check your connection and try again."
+                }
+            } else {
+                let parsed = parse_bundle(body)
+                match parsed {
+                    .Some(b) => {
+                        apply_bundle(mut s, b, cmds.time())
+                        s.stage = "ready"
+                        s.error = ""
+                        if s.notice.len() > 0 && s.days.len() > 0 && s.notice.contains("Could not refresh") { s.notice = "" }
+                    }
+                    .None => {
+                        if s.days.len() > 0 {
+                            s.stage = "ready"
+                            s.notice = "The provider sent an unexpected response. Showing the last forecast."
+                        } else {
+                            s.stage = "error"
+                            s.error = "The provider sent an unexpected response. Try again."
+                        }
+                    }
+                }
+            }
+        }
+        .Air(ok, body) => {
+            s.air_tried = true
+            if ok {
+                let r = std.json.decode<AirOut>(body) catch { _ => AirOut { current: AirCur { us_aqi: -1.0 } } }
+                let a = r.current.us_aqi
+                if a >= 0.0 && a <= 500.0 {
+                    s.aqi = a.round().to_i64()
+                    s.air = wx.air.band(a).clone()
+                    let has_air = s.alerts.len() > 0 && s.alerts[s.alerts.len() - 1].kind == 10
+                    if s.aqi >= 151 && !has_air {
+                        let sev = if s.aqi >= 201 { "Severe" } else { "Warning" }
+                        let adv = wx.air.advice(a).clone()
+                        s.alerts.push(AlertRow { title: "${sev}: Poor air quality", detail: "US AQI ${s.aqi}. ${adv}", severe: s.aqi >= 201, kind: 10 })
+                    }
+                }
+            }
+        }
+        .Tab(n) => { s.tab = n }
+        .Theme => { s.light = !s.light; save(s, mut cmds) }
+        .Unit => { s.unit_f = !s.unit_f; save(s, mut cmds) }
+        .WindUnit => { s.wind_mph = !s.wind_mph; save(s, mut cmds) }
+        .Share => {
+            if s.days.len() > 0 {
+                cmds.share(share_text(s))
+                cmds.haptic(.Light)
+            }
+        }
+        .Copy => {
+            if s.days.len() > 0 {
+                cmds.copy_text(share_text(s))
+                s.notice = "Briefing copied to the clipboard."
+                cmds.haptic(.Light)
+            }
+        }
+        .AddFav => {
+            if s.place.len() > 0 && good_coords(s.lat, s.lon) {
+                let has = false
+                let i: u64 = 0
+                while i < s.favs.len() {
+                    if s.favs[i].label == s.place { has = true }
+                    i = i + 1
+                }
+                if !has {
+                    if s.favs.len() >= 20 {
+                        s.notice = "You can keep up to 20 saved places."
+                    } else {
+                        s.favs.push(PlaceRow { label: s.place.clone(), lat: round3(s.lat), lon: round3(s.lon) })
+                        save(s, mut cmds)
+                        s.notice = "${s.place} saved to your places."
+                    }
+                } else {
+                    s.notice = "${s.place} is already in your places."
+                }
+            }
+        }
+        .OpenFav(i) => {
+            if i < s.favs.len() {
+                let p = s.favs[i]
+                s.place = p.label.clone()
+                s.lat = round3(p.lat)
+                s.lon = round3(p.lon)
+                s.stage = "fetching"
+                s.error = ""
+                s.notice = ""
+                s.aqi = -1
+                s.air = ""
+                s.air_tried = false
+                s.tab = 0
+                save(s, mut cmds)
+            }
+        }
+        .DelFav(i) => {
+            if i < s.favs.len() {
+                let out: Vec<PlaceRow> = []
+                let k: u64 = 0
+                while k < s.favs.len() {
+                    if k != i {
+                        let f = s.favs[k]
+                        out.push(PlaceRow { label: f.label.clone(), lat: f.lat, lon: f.lon })
+                    }
+                    k = k + 1
+                }
+                s.favs = out
+                save(s, mut cmds)
+                s.notice = "Place removed."
+            }
+        }
+        .AskErase => {
+            cmds.ask("Erase all saved data?", "This removes your last place, saved places, units and theme from this browser. Nothing else is touched.", [
+                native.Choice<Msg> { label: "Cancel", msg: .Tab(4), cancel: true },
+                native.Choice<Msg> { label: "Erase everything", msg: .EraseYes, danger: true }
+            ])
+        }
+        .EraseYes => {
+            cmds.forget("bw")
+            s = State { tab: 4, tried_restore: true, notice: "All saved data erased from this browser." }
+            cmds.haptic(.Light)
+        }
+        .Restored(ok, body) => {
+            s.tried_restore = true
+            if ok {
+                let sv = std.json.decode<Saved>(body) catch { _ => Saved {} }
+                s.light = sv.light
+                s.unit_f = sv.unit_f
+                s.wind_mph = sv.wind_mph
+                let out: Vec<PlaceRow> = []
+                let i: u64 = 0
+                while i < sv.favs.len() && out.len() < 20 {
+                    let f = sv.favs[i]
+                    if f.label.len() > 0 && good_coords(f.lat, f.lon) {
+                        out.push(PlaceRow { label: f.label.clone(), lat: round3(f.lat), lon: round3(f.lon) })
+                    }
+                    i = i + 1
+                }
+                s.favs = out
+                if good_coords(sv.lat, sv.lon) && s.stage == "welcome" {
+                    s.place = if sv.label.len() > 0 { sv.label.clone() } else { "Saved place".clone() }
+                    s.lat = round3(sv.lat)
+                    s.lon = round3(sv.lon)
+                    s.stage = "fetching"
+                    s.error = ""
+                    s.notice = ""
+                    s.aqi = -1
+                    s.air = ""
+                    s.air_tried = false
+                }
+            }
+        }
+        .OpenOm => { cmds.open_url("https://open-meteo.com/") }
+    }
+}
+
+fn apply_bundle(mut s: State, b: wx.providers.Bundle, now_ms: i64) {
+    let cur = b.current
+    s.temp = cur.temp
+    s.feels = cur.feels
+    s.code = cur.code
+    s.is_day = cur.is_day
+    s.wind = cur.wind
+    s.wind_dir = cur.wind_dir
+    s.gusts = cur.gusts
+    s.humidity = cur.humidity
+    s.precip = cur.precip_mm
+    s.pressure = cur.pressure
+    s.cloud = cur.cloud
+    s.dew = wx.dew.dew_point(cur.temp, cur.humidity)
+    s.updated = wx.chrono.hhmm_of(cur.time).clone()
+    s.today = wx.chrono.date_of(cur.time).clone()
+    let now_s = cur.time.clone()
+
+    // next 24 hours from now
+    s.hours = []
+    let i: u64 = 0
+    while i < b.hourly.len() && s.hours.len() < 24 {
+        let h = b.hourly[i]
+        if h.valid && h.time >= now_s {
+            s.hours.push(HourRow {
+                t: wx.chrono.hhmm_of(h.time).clone(),
+                temp: h.temp.round().to_i64(),
+                code: h.code,
+                pp: h.precip_prob.to_i64(),
+                rain: h.precip_prob >= 40 || wx.wmo.is_wet(h.code),
+            })
+        }
+        i = i + 1
+    }
+
+    // the hour that matches "now" — gives UV, visibility, rain chance and pressure trend
+    let idx: i64 = -1
+    let hi: u64 = 0
+    while hi < b.hourly.len() {
+        if b.hourly[hi].time == cur.time { idx = hi.to_i64(); break }
+        hi = hi + 1
+    }
+    let pop: i64 = if idx >= 0 { b.hourly[idx.to_u64()].precip_prob.to_i64() } else { 0 }
+    s.pop_now = pop
+    s.uv = if idx >= 0 { b.hourly[idx.to_u64()].uv } else { 0.0 }
+    s.vis = if idx >= 0 { b.hourly[idx.to_u64()].visibility_km } else { 0.0 }
+    let delta: f64 = if idx >= 3 { cur.pressure - b.hourly[(idx - 3).to_u64()].pressure } else { 0.0 }
+    let pl = wx.pressure.label(delta).clone()
+    let ph = wx.pressure.hint(delta).clone()
+    s.ptrend = "${pl} · ${ph}"
+
+    // feels-like cause
+    let fe = wx.insights.feels_explanation(cur)
+    if fe.wind_cause {
+        s.feels_note = "wind chill".clone()
+    } else if fe.hum_cause {
+        s.feels_note = "humidity".clone()
+    } else {
+        s.feels_note = "close to the air temperature".clone()
+    }
+
+    // 7 days
+    s.days = []
+    let j: u64 = 0
+    while j < b.daily.len() && s.days.len() < 7 {
+        let d = b.daily[j]
+        if d.valid {
+            s.days.push(DayRow {
+                d: d.date.clone(),
+                code: d.code,
+                hi: d.max_temp.round().to_i64(),
+                lo: d.min_temp.round().to_i64(),
+                pp: d.precip_prob.to_i64(),
+                sr: if d.sunrise.len() >= 16 { wx.chrono.hhmm_of(d.sunrise).clone() } else { "" },
+                ss: if d.sunset.len() >= 16 { wx.chrono.hhmm_of(d.sunset).clone() } else { "" },
+                uv: d.uv_max.round().to_i64(),
+                rain: d.precip_mm,
+            })
+        }
+        j = j + 1
+    }
+
+    // best day outdoors in the next 5 days
+    s.best_day = ""
+    let bd = wx.insights.best_days(b, s.today, 5)
+    if bd.len() > 0 && bd[0].day < s.days.len() {
+        let bn = short_day(s.days[bd[0].day].d, s.today)
+        s.best_day = "Best day outdoors: ${bn} (${bd[0].score}/100)."
+    }
+
+    // advisories from the Blood engine
+    s.alerts = []
+    let aqi_arg = if s.aqi >= 0 { s.aqi.to_f64() } else { 0.0 }
+    let adv = wx.insights.derive_advisories(b, aqi_arg)
+    let k: u64 = 0
+    while k < adv.len() {
+        let a = adv[k]
+        let sev = if a.severity == 0 { "Severe" } else { if a.severity == 1 { "Warning" } else { "Heads-up" } }
+        s.alerts.push(AlertRow {
+            title: "${sev}: ${adv_title(a.kind)}",
+            detail: adv_detail(a.kind, a.v0, a.v1),
+            severe: a.severity == 0,
+            kind: a.kind,
+        })
+        k = k + 1
+    }
+
+    // weather lab (all wx.* Blood modules)
+    s.lab = []
+    let t = cur.temp
+    let rh = cur.humidity
+    let w = cur.wind
+    let f = s.unit_f
+
+    let wb = wx.wetbulb.wet_bulb(t, rh)
+    let hx = wx.humidex.humidex(t, rh)
+    let hxb = wx.humidex.band(hx)
+    s.lab.push(LabRow { title: "COMFORT", detail: "Dew point ${td(f, s.dew)} · wet bulb ${td(f, wb)} · humidex ${hx.round().to_i64()} (${hxb})" })
+
+    let gust = if cur.gusts > 0.0 { " · gusts ${wt(s.wind_mph, cur.gusts)}" } else { "".clone() }
+    let sec = wx.windrose.sector(cur.wind_dir)
+    s.lab.push(LabRow { title: "WIND", detail: "${wx.beaufort.text(w)} · from ${sec}${gust}" })
+
+    let uvb = wx.uv.band(s.uv).clone()
+    let burn = wx.uv.burn_minutes(s.uv)
+    let uva = wx.uv.advice(s.uv).clone()
+    s.lab.push(LabRow { title: "UV", detail: "${uvb} · index ${wx.fmt.fixed(s.uv, 1)} · burn in ${burn} min · ${uva}" })
+
+    s.lab.push(LabRow { title: "PRESSURE", detail: s.ptrend.clone() })
+
+    let hyd = wx.hydrate.per_hour(t, rh, false)
+    let sticky = if wx.wetbulb.sticky(t, rh) { "sticky air" } else { "comfortable air" }
+    s.lab.push(LabRow { title: "HYDRATION", detail: "${hyd} ml per hour · ${sticky}" })
+
+    let popf = pop.to_f64()
+    let rs = wx.run.score(t, w, popf)
+    let rl = wx.run.label(rs).clone()
+    s.lab.push(LabRow { title: "RUNNING", detail: "${rs}/100 · ${rl}" })
+
+    let cs = wx.cycle.score(t, w, popf, s.vis)
+    let cl = score_label(cs).clone()
+    s.lab.push(LabRow { title: "CYCLING", detail: "${cs}/100 · ${cl}" })
+
+    let moon = wx.astro.moon(now_ms.to_f64())
+    let sg = wx.stargaze.score(cur.cloud, rh, moon.illum, s.vis)
+    let sgl = wx.stargaze.label(sg).clone()
+    s.lab.push(LabRow { title: "STARGAZING", detail: "${sg}/100 · ${sgl}" })
+
+    let ls = wx.laundry.score(rh, w, cur.cloud, popf)
+    let lsl = wx.laundry.label(ls).clone()
+    s.lab.push(LabRow { title: "LAUNDRY", detail: "${lsl} · score ${ls}/100" })
+
+    let slb = wx.sleep.band(t, rh).clone()
+    let slo = if wx.sleep.open_window(t, rh) { "open a window" } else { "keep windows closed" }
+    s.lab.push(LabRow { title: "SLEEP", detail: "${slb} · ${slo}" })
+
+    let pr = wx.pollen.risk(t, w, rh, popf)
+    let prl = wx.pollen.label(pr).clone()
+    s.lab.push(LabRow { title: "POLLEN", detail: "${prl} · risk ${pr}/5" })
+
+    let ph2 = wx.paint.dry_hours(t, rh, w)
+    let pok = if wx.paint.ok(t, rh, popf) { "good drying day" } else { "skip painting outside" }
+    s.lab.push(LabRow { title: "PAINTING", detail: "Dry in about ${ph2} h · ${pok}" })
+
+    let fs = wx.fishing.score(w, delta, cur.cloud, t)
+    let fl = score_label(fs).clone()
+    s.lab.push(LabRow { title: "FISHING", detail: "${fs}/100 · ${fl}" })
+
+    let mood = wx.mood.label(cur.code, t, cur.is_day).clone()
+    s.lab.push(LabRow { title: "MOOD", detail: mood })
+}
+
+// ————————— view helpers —————————
+
+fn chip(l: bool) -> native.Style {
+    native.Style { padding_y: 8.0, padding_x: 10.0, radius: 2.0, background: card(l), color: ink(l), font_size: 12.0, weight: .Semibold, border_width: 1.0, border_color: line(l), press_scale: 0.96 }
+}
+
+fn btn(l: bool) -> native.Style {
+    native.Style { padding_y: 13.0, padding_x: 16.0, radius: 2.0, background: BLOOD, color: native.WHITE, font_size: 14.0, weight: .Semibold, press_scale: 0.97 }
+}
+
+fn btn2(l: bool) -> native.Style {
+    native.Style { padding_y: 12.0, padding_x: 14.0, radius: 2.0, background: card2(l), color: ink(l), font_size: 14.0, weight: .Semibold, border_width: 1.0, border_color: line(l), press_scale: 0.97 }
+}
+
+fn btn3(l: bool) -> native.Style {
+    native.Style { padding_y: 12.0, padding_x: 14.0, radius: 2.0, background: card(l), color: ink3(l), font_size: 13.0, weight: .Semibold, border_width: 1.0, border_color: line(l), press_scale: 0.97 }
+}
+
+fn card_style(l: bool) -> native.Style {
+    native.Style { background: card(l), radius: 2.0, padding: 16.0, gap: 8.0, border_width: 1.0, border_color: line(l) }
+}
+
+fn heading(s: State, mut v: native.View<Msg>, key: str, label: str) {
+    let l = s.light
+    v.text(key, "● ${label}", native.Style { font_size: 11.0, weight: .Semibold, color: ROSE, letter_spacing: 1.2 })
+}
+
+fn draw_search(s: State, mut v: native.View<Msg>) {
+    let l = s.light
+    v.col("searchwrap", native.Style { gap: 8.0 }) { v =>
+        v.row("searchbox", native.Style { gap: 8.0, align: .Center }) { v =>
+            v.field("q", s.place_q, native.Field { placeholder: "Search any city…" }, native.Style { flex: 1.0, background: card(l), radius: 2.0, padding_x: 12.0, padding_y: 11.0, color: ink(l), font_size: 15.0, border_width: 1.0, border_color: line(l) }, .Query)
+            v.on_submit(.Search)
+            v.button("go", "Find", .Search, native.Style { padding_y: 12.0, padding_x: 16.0, radius: 2.0, background: BLOOD, color: native.WHITE, font_size: 14.0, weight: .Semibold, press_scale: 0.97 })
+        }
+        if s.looking {
+            v.row("looking", native.Style { gap: 8.0, align: .Center }) { v =>
+                v.spinner("sspin", ROSE)
+                v.text("st", "Searching places…", native.Style { font_size: 13.0, color: ink3(l) })
+            }
+        }
+        if s.place_err.len() > 0 {
+            v.text("placeerr", s.place_err, native.Style { font_size: 13.0, color: AMBER })
+        }
+        if s.results.len() > 0 {
+            v.col("results", native.Style { background: card(l), radius: 2.0, padding: 8.0, gap: 4.0, border_width: 1.0, border_color: line(l) }) { v =>
+                let ri: u64 = 0
+                while ri < s.results.len() && ri < 6 {
+                    v.button("r${ri}", s.results[ri].label, .Pick(ri), native.Style { padding_y: 11.0, padding_x: 10.0, radius: 2.0, background: card2(l), color: ink(l), font_size: 14.0, press_scale: 0.98 })
+                    ri = ri + 1
+                }
+            }
+        }
+    }
+}
+
+fn draw_header(s: State, mut v: native.View<Msg>) {
+    let l = s.light
+    v.row("header", native.Style { padding_x: 16.0, padding_y: 10.0, align: .Center, justify: .Between, gap: 8.0 }) { v =>
+        v.row("brand", native.Style { gap: 8.0, align: .Center, flex: 1.0 }) { v =>
+            v.text("mark", "●", native.Style { font_size: 15.0, color: ROSE })
+            v.text("name", "BloodyWeather", native.Style { font_size: 18.0, weight: .Bold, color: ink(l), letter_spacing: 1.2 })
+        }
+        v.row("tools", native.Style { gap: 6.0, align: .Center }) { v =>
+            v.button("unit", if s.unit_f { "°F" } else { "°C" }, .Unit, chip(l))
+            v.button("wind", if s.wind_mph { "mph" } else { "km/h" }, .WindUnit, chip(l))
+            v.button("theme", if s.light { "Dark" } else { "Light" }, .Theme, chip(l))
+        }
+    }
+}
+
+fn navbtn(s: State, mut v: native.View<Msg>, n: u64, key: str, label: str) {
+    let l = s.light
+    let on = s.tab == n
+    let bgc2 = if on { ink(l) } else { card2(l) }
+    let fgc = if on { inv(l) } else { ink3(l) }
+    v.button(key, label, .Tab(n), native.Style { flex: 1.0, padding_y: 10.0, padding_x: 4.0, radius: 2.0, background: bgc2, color: fgc, font_size: 12.0, weight: .Semibold, letter_spacing: 0.5, press_scale: 0.97 })
+}
+
+fn draw_nav(s: State, mut v: native.View<Msg>) {
+    let l = s.light
+    v.row("nav", native.Style { gap: 4.0, padding_x: 10.0, padding_y: 8.0, align: .Center, background: bgc(l), border_width: 1.0, border_color: line(l) }) { v =>
+        navbtn(s, mut v, 0, "now", "Now")
+        navbtn(s, mut v, 1, "hours", "Hours")
+        navbtn(s, mut v, 2, "days", "7 Days")
+        navbtn(s, mut v, 3, "lab", "Lab")
+        navbtn(s, mut v, 4, "more", "More")
+    }
+}
+
+fn empty_tab(s: State, mut v: native.View<Msg>, title: str, body: str) {
+    let l = s.light
+    v.col("empty", native.Style { gap: 10.0, padding_top: 24.0, align: .Center }) { v =>
+        v.text("t", title, native.Style { font_size: 18.0, weight: .Semibold, color: ink(l), text_align: .Center })
+        v.text("b", body, native.Style { font_size: 14.0, color: ink3(l), text_align: .Center })
+        v.button("go", "Search a place", .Tab(0), btn2(l))
+    }
+}
+
+fn tile(s: State, mut v: native.View<Msg>, key: str, label: str, value: str, sub: str, warn: bool) {
+    let l = s.light
+    v.col(key, native.Style { flex: 1.0, background: card(l), radius: 2.0, padding: 12.0, gap: 2.0, border_width: 1.0, border_color: line(l) }) { v =>
+        v.text("l", label, native.Style { font_size: 10.0, weight: .Semibold, color: ink3(l), letter_spacing: 1.0 })
+        v.text("v", value, native.Style { font_size: 18.0, weight: .Semibold, color: if warn { AMBER } else { ink(l) }, tabular: true })
+        v.text("s", sub, native.Style { font_size: 12.0, color: ink3(l) })
+    }
+}
+
+// ————————— tab 0 · Now —————————
+
+fn draw_welcome(s: State, mut v: native.View<Msg>) {
+    let l = s.light
+    v.col("welcome", native.Style { gap: 16.0, padding_top: 8.0 }) { v =>
+        v.text("kicker", "● OPEN DATA · FETCHED BY YOUR DEVICE · NO KEYS", native.Style { font_size: 10.0, weight: .Semibold, color: ROSE, letter_spacing: 1.2 })
+        v.text("title", "THE WHOLE PLANET'S WEATHER, IN ONE PLACE.", native.Style { font_size: 30.0, weight: .Bold, color: ink(l), line_height: 34.0 })
+        v.text("tag", "Search any city for live conditions, hourly and 7-day forecasts, air quality and a Blood weather lab. No account. No cookies. No tracking.", native.Style { font_size: 15.0, color: ink2(l), line_height: 21.0 })
+        draw_search(s, mut v)
+        v.col("ipbox", native.Style { gap: 6.0 }) { v =>
+            v.button("ipbtn", if s.ip_wait { "Finding approximate location…" } else { "Find me by IP (approximate)" }, .LocateIp, btn2(l))
+            v.text("iphint", "Off unless you tap it. One request to ipwho.is, city level only.", native.Style { font_size: 12.0, color: ink3(l) })
+        }
+        v.col("bloodcard", card_style(l)) { v =>
+            heading(s, mut v, "bh", "100% BLOOD")
+            v.text("b1", "Every screen, data decoder and forecast rule on this site is written in Blood with Blood Native, compiled to WebAssembly. The same wx.* engine powers the Android app.", native.Style { font_size: 14.0, color: ink2(l), line_height: 20.0 })
+        }
+        v.col("privacycard", card_style(l)) { v =>
+            heading(s, mut v, "ph", "PRIVATE BY DEFAULT")
+            v.text("p1", "Coordinates go straight to Open-Meteo, rounded to 3 decimals. Your last place, saved cities, units and theme stay in this browser only.", native.Style { font_size: 14.0, color: ink2(l), line_height: 20.0 })
+        }
+        if s.favs.len() > 0 {
+            v.col("favcard", card_style(l)) { v =>
+                heading(s, mut v, "fh", "SAVED PLACES")
+                let i: u64 = 0
+                while i < s.favs.len() && i < 6 {
+                    v.button("f${i}", s.favs[i].label, .OpenFav(i), native.Style { padding_y: 11.0, padding_x: 10.0, radius: 2.0, background: card2(l), color: ink(l), font_size: 14.0, press_scale: 0.98 })
+                    i = i + 1
+                }
+            }
+        }
+    }
+}
+
+fn draw_now(s: State, mut v: native.View<Msg>) {
+    let l = s.light
+    let has = s.days.len() > 0
+    if !has {
+        if s.stage == "error" {
+            v.col("error", native.Style { gap: 14.0, padding_top: 12.0, align: .Center }) { v =>
+                v.text("title", "Something went wrong", native.Style { font_size: 22.0, weight: .Bold, color: ROSE })
+                v.text("msg", s.error, native.Style { font_size: 15.0, color: ink(l), text_align: .Center, line_height: 21.0 })
+                draw_search(s, mut v)
+                if good_coords(s.lat, s.lon) {
+                    v.button("retry", "Try again", .Retry, btn(l))
+                }
+            }
+        } else if s.stage == "fetching" {
+            v.col("loading", native.Style { gap: 14.0, padding_top: 36.0, align: .Center }) { v =>
+                v.spinner("spin", ROSE)
+                v.text("label", "Fetching live weather…", native.Style { font_size: 17.0, color: ink(l) })
+                if s.place.len() > 0 {
+                    v.text("where", s.place, native.Style { font_size: 13.0, color: ROSE })
+                }
+                v.text("note", "Open-Meteo · CC-BY 4.0 · key-free", native.Style { font_size: 12.0, color: ink3(l) })
+            }
+            draw_search(s, mut v)
+        } else {
+            draw_welcome(s, mut v)
+        }
+        return
+    }
+
+    draw_search(s, mut v)
+    if s.notice.len() > 0 {
+        v.text("notice", s.notice, native.Style { font_size: 13.0, color: AMBER })
+    }
+
+    // hero
+    let hum = if s.humidity > 0.0 { s.humidity } else { 50.0 }
+    v.col("hero", native.Style { background: card(l), radius: 2.0, padding: 18.0, gap: 6.0, border_width: 1.0, border_color: line2(l), border_top: 2.0 }) { v =>
+        v.row("top", native.Style { justify: .Between, align: .Center, gap: 8.0 }) { v =>
+            v.text("place", s.place, native.Style { font_size: 14.0, weight: .Semibold, color: ink(l), letter_spacing: 0.8, flex: 1.0 })
+            v.text("live", if s.stage == "fetching" { "● REFRESHING" } else { "● LIVE" }, native.Style { font_size: 11.0, weight: .Semibold, color: ROSE, letter_spacing: 1.0 })
+        }
+        v.row("temprow", native.Style { align: .Center, gap: 12.0 }) { v =>
+            v.text("temp", td(s.unit_f, s.temp), native.Style { font_size: 74.0, weight: .Bold, color: ink(l), tabular: true })
+            v.col("condcol", native.Style { gap: 2.0, flex: 1.0 }) { v =>
+                v.text("cond", wx.icon.desc(s.code), native.Style { font_size: 15.0, weight: .Semibold, color: ROSE })
+                v.text("feels", "Feels like ${td(s.unit_f, s.feels)} · ${s.feels_note}", native.Style { font_size: 13.0, color: ink3(l) })
+                v.text("mood", wx.mood.label(s.code, s.temp, s.is_day), native.Style { font_size: 13.0, color: ink2(l) })
+            }
+        }
+        if s.days.len() > 0 {
+            v.text("hilo", "High ${td(s.unit_f, s.days[0].hi.to_f64())}  ·  Low ${td(s.unit_f, s.days[0].lo.to_f64())}  ·  UV ${s.days[0].uv} (${wx.uv.band(s.days[0].uv.to_f64())})", native.Style { font_size: 13.0, color: ink(l), tabular: true })
+            if s.days[0].sr.len() > 0 && s.days[0].ss.len() > 0 {
+                v.text("sun", "Sunrise ${s.days[0].sr}  ·  Sunset ${s.days[0].ss}", native.Style { font_size: 13.0, color: ink3(l), tabular: true })
+            }
+        }
+        v.text("dots", "Humidity ${wx.dot.pct(hum, 10)}  ·  Rain now ${wx.fmt.fixed(s.precip, 1)} mm  ·  Cloud ${s.cloud.round().to_i64()}%", native.Style { font_size: 12.0, color: ink3(l), font: .Mono })
+        if s.aqi >= 0 {
+            let airtxt = "US AQI ${s.aqi} · ${s.air}"
+            let airadv = wx.air.advice(s.aqi.to_f64()).clone()
+            v.text("air", "Air quality: ${airtxt} — ${airadv}", native.Style { font_size: 13.0, weight: .Semibold, color: if s.aqi <= 100 { ink(l) } else { AMBER } })
+        }
+        v.text("updated", "Updated ${s.updated} local time · Source: Open-Meteo (CC-BY 4.0)", native.Style { font_size: 12.0, color: ink3(l) })
+    }
+
+    // actions
+    v.row("actions", native.Style { gap: 8.0 }) { v =>
+        v.button("refresh", "Refresh", .Refresh, native.Style { flex: 1.0, padding_y: 13.0, radius: 2.0, background: BLOOD, color: native.WHITE, font_size: 14.0, weight: .Semibold, press_scale: 0.97 })
+        v.button("share", "Share", .Share, native.Style { flex: 1.0, padding_y: 13.0, radius: 2.0, background: card2(l), color: ink(l), font_size: 14.0, weight: .Semibold, border_width: 1.0, border_color: line(l), press_scale: 0.97 })
+        v.button("copy", "Copy", .Copy, native.Style { flex: 1.0, padding_y: 13.0, radius: 2.0, background: card2(l), color: ink(l), font_size: 14.0, weight: .Semibold, border_width: 1.0, border_color: line(l), press_scale: 0.97 })
+    }
+    v.row("favrow", native.Style { gap: 8.0 }) { v =>
+        v.button("addfav", "Save this place", .AddFav, btn2(l))
+        if s.tab == 0 {
+            v.button("morebtn", "Saved places & settings", .Tab(4), btn3(l))
+        }
+    }
+
+    // tiles
+    let sector = wx.windrose.sector(s.wind_dir).clone()
+    let gust = if s.gusts > 0.0 { " · gusts ${wt(s.wind_mph, s.gusts)}" } else { "".clone() }
+    let wind_sub = "from ${sector}${gust}"
+    let dew_sub = "Dew point ${td(s.unit_f, s.dew)}"
+    let vis_band = wx.vis.band(s.vis).clone()
+    let uvburn = wx.uv.burn_minutes(s.uv)
+    v.row("tiles1", native.Style { gap: 8.0 }) { v =>
+        tile(s, mut v, "wind", "WIND", wt(s.wind_mph, s.wind), wind_sub, s.wind >= 50.0)
+        tile(s, mut v, "hum", "HUMIDITY", "${s.humidity.round().to_i64()}%", dew_sub, false)
+    }
+    v.row("tiles2", native.Style { gap: 8.0 }) { v =>
+        let pres_val = "${s.pressure.round().to_i64()} hPa"
+        tile(s, mut v, "pres", "PRESSURE", pres_val, s.ptrend.clone(), false)
+        let uvb = wx.uv.band(s.uv).clone()
+        tile(s, mut v, "uv", "UV INDEX", uvb, "index ${wx.fmt.fixed(s.uv, 1)} · burn ${uvburn} min", s.uv >= 6.0)
+    }
+    v.row("tiles3", native.Style { gap: 8.0 }) { v =>
+        let vis_val = "${wx.fmt.fixed(s.vis, 1)} km"
+        let rain_sub = "${s.pop_now}% chance this hour"
+        tile(s, mut v, "vis", "VISIBILITY", vis_val, vis_band, wx.vis.low(s.vis))
+        tile(s, mut v, "rain", "RAIN CHANCE", "${s.pop_now}%", "precip today ${wx.fmt.fixed(if s.days.len() > 0 { s.days[0].rain } else { 0.0 }, 1)} mm", s.pop_now >= 60)
+    }
+
+    // advisories
+    if s.alerts.len() > 0 {
+        v.col("alertsbox", native.Style { gap: 8.0 }) { v =>
+            heading(s, mut v, "ah", "ADVISORIES")
+            let n: u64 = 0
+            let shown: u64 = 0
+            while n < s.alerts.len() && shown < 4 {
+                let a = s.alerts[n]
+                v.col("a${n}", native.Style { background: card(l), radius: 2.0, padding: 14.0, gap: 4.0, border_width: 1.0, border_color: if a.severe { BLOOD } else { line(l) }, border_left: 3.0 }) { v =>
+                    v.text("t", a.title, native.Style { font_size: 15.0, weight: .Semibold, color: if a.severe { ROSE } else { AMBER } })
+                    v.text("d", a.detail, native.Style { font_size: 14.0, color: ink2(l), line_height: 20.0 })
+                    v.text("w", "Forecast advisory · not an official warning", native.Style { font_size: 11.0, color: ink3(l) })
+                }
+                n = n + 1
+                shown = shown + 1
+            }
+        }
+    }
+
+    v.text("foot", "No account · No cookies · No tracking · Engine: Blood → WebAssembly · Site: Blood Native", native.Style { font_size: 11.0, color: ink3(l), text_align: .Center, padding_top: 4.0, letter_spacing: 0.4 })
+}
+
+// ————————— tab 1 · Hours —————————
+
+fn draw_hours(s: State, mut v: native.View<Msg>) {
+    let l = s.light
+    if s.days.len() == 0 {
+        empty_tab(s, mut v, "Hourly forecast", "Search a place on the Now tab to see the next 24 hours.")
+        return
+    }
+    v.col("hours", native.Style { gap: 10.0 }) { v =>
+        heading(s, mut v, "hh", "NEXT 24 HOURS")
+        v.col("hourcard", card_style(l)) { v =>
+            let i: u64 = 0
+            while i < s.hours.len() && i < 24 {
+                let h = s.hours[i]
+                v.row("h${i}", native.Style { justify: .Between, align: .Center, padding_y: 7.0, gap: 8.0 }) { v =>
+                    v.text("t", h.t, native.Style { font_size: 13.0, color: ink3(l), width: 52.0, font: .Mono, tabular: true })
+                    v.text("c", wx.icon.desc(h.code), native.Style { font_size: 13.0, color: ink(l), flex: 1.0 })
+                    v.text("p", "${h.pp}%", native.Style { font_size: 12.0, color: if h.rain { AMBER } else { ink3(l) }, width: 48.0, text_align: .Right, tabular: true })
+                    v.text("v", td(s.unit_f, h.temp.to_f64()), native.Style { font_size: 15.0, weight: .Semibold, color: ink(l), width: 48.0, text_align: .Right, tabular: true })
+                }
+                i = i + 1
+            }
+        }
+        v.text("hnote", "Times are local to ${s.place}. Percentages are the chance of precipitation.", native.Style { font_size: 12.0, color: ink3(l) })
+    }
+}
+
+// ————————— tab 2 · 7 Days —————————
+
+fn draw_days(s: State, mut v: native.View<Msg>) {
+    let l = s.light
+    if s.days.len() == 0 {
+        empty_tab(s, mut v, "7-day forecast", "Search a place on the Now tab to see the week ahead.")
+        return
+    }
+    v.col("days", native.Style { gap: 10.0 }) { v =>
+        heading(s, mut v, "dh", "NEXT 7 DAYS")
+        if s.best_day.len() > 0 {
+            v.text("best", "● ${s.best_day}", native.Style { font_size: 13.0, weight: .Semibold, color: ROSE })
+        }
+        v.col("daycard", card_style(l)) { v =>
+            let j: u64 = 0
+            while j < s.days.len() && j < 7 {
+                let d = s.days[j]
+                let nm = short_day(d.d, s.today)
+                let sun = if d.sr.len() > 0 && d.ss.len() > 0 { "Sun ${d.sr}–${d.ss}" } else { "".clone() }
+                let sub = "${sun} · UV ${d.uv} · rain ${wx.fmt.fixed(d.rain, 1)} mm"
+                v.col("d${j}", native.Style { padding_y: 7.0, gap: 2.0 }) { v =>
+                    v.row("top", native.Style { justify: .Between, align: .Center, gap: 8.0 }) { v =>
+                        v.text("n", nm, native.Style { font_size: 14.0, weight: .Semibold, color: ink(l), width: 84.0 })
+                        v.text("c", wx.icon.desc(d.code), native.Style { font_size: 13.0, color: ink2(l), flex: 1.0 })
+                        v.text("p", "${d.pp}%", native.Style { font_size: 12.0, color: if d.pp >= 60 { AMBER } else { ink3(l) }, width: 48.0, text_align: .Right, tabular: true })
+                        v.text("v", "${td(s.unit_f, d.hi.to_f64())} / ${td(s.unit_f, d.lo.to_f64())}", native.Style { font_size: 14.0, weight: .Semibold, color: ink(l), width: 86.0, text_align: .Right, tabular: true })
+                    }
+                    v.text("s", sub, native.Style { font_size: 12.0, color: ink3(l), padding_left: 84.0, tabular: true })
+                }
+                j = j + 1
+            }
+        }
+        v.text("dnote", "Forecast beyond day 5 can change a lot. Advisories are derived from the forecast, not official warnings.", native.Style { font_size: 12.0, color: ink3(l) })
+    }
+}
+
+// ————————— tab 3 · Lab —————————
+
+fn draw_lab(s: State, mut v: native.View<Msg>) {
+    let l = s.light
+    if s.days.len() == 0 {
+        empty_tab(s, mut v, "Weather lab", "Search a place on the Now tab. Every lab card is computed by Blood modules from the live forecast.")
+        return
+    }
+    v.col("lab", native.Style { gap: 10.0 }) { v =>
+        heading(s, mut v, "lh", "WEATHER LAB · BLOOD")
+        v.text("lintro", "14 practical readings from the wx.* Blood engine: comfort, wind, UV, pressure, hydration, sport, sky and home.", native.Style { font_size: 13.0, color: ink3(l), line_height: 19.0 })
+        v.col("labcard", card_style(l)) { v =>
+            let i: u64 = 0
+            while i < s.lab.len() {
+                let row = s.lab[i]
+                v.col("l${i}", native.Style { gap: 2.0, padding_y: 7.0 }) { v =>
+                    v.text("t", row.title, native.Style { font_size: 10.0, weight: .Semibold, color: ROSE, letter_spacing: 1.2 })
+                    v.text("d", row.detail, native.Style { font_size: 14.0, color: ink(l), line_height: 20.0 })
+                }
+                i = i + 1
+            }
+        }
+    }
+}
+
+// ————————— tab 4 · More (places, units, privacy, about) —————————
+
+fn seg(l: bool, on: bool) -> native.Style {
+    native.Style { flex: 1.0, padding_y: 10.0, radius: 2.0, background: if on { ink(l) } else { card2(l) }, color: if on { inv(l) } else { ink3(l) }, font_size: 13.0, weight: .Semibold, border_width: 1.0, border_color: line(l), press_scale: 0.97 }
+}
+
+fn draw_more(s: State, mut v: native.View<Msg>) {
+    let l = s.light
+    let has = s.days.len() > 0
+    if s.notice.len() > 0 {
+        v.text("notice", s.notice, native.Style { font_size: 13.0, color: AMBER })
+    }
+
+    v.col("places", card_style(l)) { v =>
+        heading(s, mut v, "plh", "YOUR PLACES")
+        if has {
+            v.button("addfav", "Save current place", .AddFav, btn2(l))
+        }
+        if s.favs.len() == 0 {
+            v.text("none", "No saved places yet. Open a forecast, then tap Save this place.", native.Style { font_size: 13.0, color: ink3(l), line_height: 19.0 })
+        } else {
+            let i: u64 = 0
+            while i < s.favs.len() && i < 20 {
+                v.row("f${i}", native.Style { gap: 6.0, align: .Center }) { v =>
+                    v.button("open", s.favs[i].label, .OpenFav(i), native.Style { flex: 1.0, padding_y: 10.0, padding_x: 10.0, radius: 2.0, background: card2(l), color: ink(l), font_size: 13.0, weight: .Semibold, border_width: 1.0, border_color: line(l), press_scale: 0.98 })
+                    v.button("del", "Remove", .DelFav(i), native.Style { padding_y: 10.0, padding_x: 10.0, radius: 2.0, background: card(l), color: ROSE, font_size: 12.0, weight: .Semibold, border_width: 1.0, border_color: line(l), press_scale: 0.97 })
+                }
+                i = i + 1
+            }
+        }
+    }
+
+    v.col("units", card_style(l)) { v =>
+        heading(s, mut v, "uh", "UNITS & LOOK")
+        v.text("tl", "Temperature", native.Style { font_size: 13.0, color: ink3(l) })
+        v.row("tseg", native.Style { gap: 6.0 }) { v =>
+            v.button("c", "°C", .Unit, seg(l, !s.unit_f))
+            v.button("f", "°F", .Unit, seg(l, s.unit_f))
+        }
+        v.text("wl", "Wind speed", native.Style { font_size: 13.0, color: ink3(l) })
+        v.row("wseg", native.Style { gap: 6.0 }) { v =>
+            v.button("kmh", "km/h", .WindUnit, seg(l, !s.wind_mph))
+            v.button("mph", "mph", .WindUnit, seg(l, s.wind_mph))
+        }
+        v.text("thl", "Theme", native.Style { font_size: 13.0, color: ink3(l) })
+        v.row("tseg2", native.Style { gap: 6.0 }) { v =>
+            v.button("dark", "Dark · dot matrix", .Theme, seg(l, !s.light))
+            v.button("light", "Light · paper", .Theme, seg(l, s.light))
+        }
+    }
+
+    v.col("privacy", card_style(l)) { v =>
+        heading(s, mut v, "prh", "PRIVACY & DATA")
+        v.text("p1", "Everything stays in this browser. Saved here: your last place, saved places, units and theme (one local key, blood-native:bw). No cookies, no analytics, no server.", native.Style { font_size: 14.0, color: ink2(l), line_height: 20.0 })
+        v.text("p2", "Requests go straight from your device: Open-Meteo for forecasts, air quality and city search (coordinates rounded to 3 decimals, fetched without cookies or referrer). ipwho.is is asked once only when you tap Find me by IP. Nothing is proxied.", native.Style { font_size: 14.0, color: ink2(l), line_height: 20.0 })
+        v.button("erase", "Erase all saved data", .AskErase, native.Style { padding_y: 12.0, padding_x: 14.0, radius: 2.0, background: card2(l), color: ROSE, font_size: 14.0, weight: .Semibold, border_width: 1.0, border_color: ROSE, press_scale: 0.97 })
+    }
+
+    v.col("about", card_style(l)) { v =>
+        heading(s, mut v, "abh", "ABOUT")
+        v.text("a1", "BloodyWeather v5.0.0 — the whole site is Blood. Screens, state, data decoding, advisories and the lab are written in Blood with Blood Native and compiled to WebAssembly. No JavaScript framework, no trackers, no external fonts or images.", native.Style { font_size: 14.0, color: ink2(l), line_height: 20.0 })
+        v.text("a2", "Weather data by Open-Meteo (CC-BY 4.0). Forecast advisories are not official weather warnings. For official warnings, follow your national weather service.", native.Style { font_size: 14.0, color: ink2(l), line_height: 20.0 })
+        v.button("om", "Open-Meteo.com", .OpenOm, btn3(l))
+        v.text("ver", "v5.0.0 · build 6 · Blood → WebAssembly · Blood Native web runtime", native.Style { font_size: 11.0, color: ink3(l), font: .Mono })
+    }
+}
+
+// ————————— draw —————————
+
+pub fn draw(s: State, mut v: native.View<Msg>) {
+    if !s.tried_restore {
+        v.load("bw") { move r => .Restored(r.ok, r.body.clone()) }
+    }
+    if s.looking {
+        v.fetch("geo", native.Request { url: "https://geocoding-api.open-meteo.com/v1/search?name=${urlencode(s.place_q)}&count=6&language=en&format=json" }) { move r => .Searched(r.ok, r.body.clone()) }
+    }
+    if s.ip_wait {
+        v.fetch("ip", native.Request { url: "https://ipwho.is/" }) { move r => .IpDone(r.ok, r.body.clone()) }
+    }
+    if s.stage == "fetching" {
+        v.fetch("wx", native.Request { url: forecast_url(s.lat, s.lon) }) { move r => .Loaded(r.ok, r.body.clone()) }
+    }
+    if s.stage == "ready" {
+        v.every("poll", 600000.0, .Refresh)
+        if s.aqi < 0 && !s.air_tried {
+            let la = coord(s.lat)
+            let lo = coord(s.lon)
+            v.fetch("air", native.Request { url: "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${la}&longitude=${lo}&current=us_aqi&timezone=auto" }) { move r => .Air(r.ok, r.body.clone()) }
+        }
+    }
+
+    let l = s.light
+    v.col("app", native.Style { flex: 1.0, background: bgc(l) }) { v =>
+        draw_header(s, mut v)
+        v.scroll("page", native.Style { flex: 1.0 }) { v =>
+            v.col("content", native.Style { padding_x: 16.0, padding_top: 8.0, padding_bottom: 28.0, gap: 12.0 }) { v =>
+                if s.tab == 0 { draw_now(s, mut v) }
+                else if s.tab == 1 { draw_hours(s, mut v) }
+                else if s.tab == 2 { draw_days(s, mut v) }
+                else if s.tab == 3 { draw_lab(s, mut v) }
+                else { draw_more(s, mut v) }
+            }
+        }
+        draw_nav(s, mut v)
+    }
+}
+
+// ————————— tests: run on the computer, no phone or browser needed —————————
+
+const SAMPLE: str = r#"{"latitude":52.37,"longitude":4.9,"utc_offset_seconds":3600,"timezone":"Europe/Amsterdam","elevation":2.0,"current":{"time":"2026-12-30T12:00","temperature_2m":7.4,"relative_humidity_2m":80,"apparent_temperature":5.2,"is_day":1,"precipitation":0.0,"rain":0.0,"showers":0.0,"snowfall":0.0,"weather_code":95,"cloud_cover":90,"pressure_msl":1010,"surface_pressure":1008,"wind_speed_10m":22,"wind_direction_10m":230,"wind_gusts_10m":38},"hourly":{"time":["2026-12-30T09:00","2026-12-30T10:00","2026-12-30T11:00","2026-12-30T12:00","2026-12-30T13:00","2026-12-30T14:00"],"temperature_2m":[5.0,5.5,6.0,7.4,8.0,8.5],"relative_humidity_2m":[85,84,82,80,78,75],"apparent_temperature":[2.0,2.5,3.0,5.2,6.0,6.4],"precipitation_probability":[30,35,40,85,80,40],"precipitation":[0.0,0.0,0.5,1.5,1.0,0.2],"weather_code":[3,3,61,95,63,3],"cloud_cover":[80,85,90,90,88,80],"visibility":[20000,18000,14000,12000,10000,15000],"wind_speed_10m":[18,19,20,22,24,20],"wind_direction_10m":[225,228,230,230,235,240],"wind_gusts_10m":[30,32,35,38,42,35],"uv_index":[0.5,0.8,1.0,1.0,0.8,0.5],"is_day":[1,1,1,1,1,1],"pressure_msl":[1012,1012,1011,1010,1010,1011]},"daily":{"time":["2026-12-30","2026-12-31","2027-01-01"],"weather_code":[95,3,61],"temperature_2m_max":[9.0,6.0,8.0],"temperature_2m_min":[3.0,1.0,2.0],"apparent_temperature_max":[7.0,4.0,6.0],"apparent_temperature_min":[1.0,-1.0,0.0],"sunrise":["2026-12-30T08:45","2026-12-31T08:46","2027-01-01T08:47"],"sunset":["2026-12-30T16:35","2026-12-31T16:36","2027-01-01T16:37"],"daylight_duration":[28200,28260,28300],"uv_index_max":[2.0,2.0,2.0],"precipitation_sum":[4.2,0.0,1.5],"rain_sum":[4.2,0.0,1.5],"snowfall_sum":[0.0,0.0,0.0],"precipitation_hours":[3.0,0.0,1.0],"precipitation_probability_max":[85,30,55],"wind_speed_10m_max":[25,18,20],"wind_gusts_10m_max":[42,30,32],"wind_direction_10m_dominant":[230,250,240]}}"#
+
+test "welcome screen shows the BloodyWeather brand and restores a saved place" {
+    let t = native.Test.open<State, Msg>(State {}, draw, on)
+    assert t.text("app/header/brand/name") == "BloodyWeather"
+    assert t.text("app/page/content/welcome/title") == "THE WHOLE PLANET'S WEATHER, IN ONE PLACE."
+    assert t.called("storage", "load") != ""
+    t.reply("storage", 200, "{\"label\":\"Paris, France\",\"lat\":48.85,\"lon\":2.35,\"light\":false,\"unit_f\":false,\"wind_mph\":false,\"favs\":[]}")
+    assert t.app.state.stage == "fetching"
+    assert t.app.state.place == "Paris, France"
+    assert t.called("http", "fetch").contains("latitude=48.850")
+    t.reply("http", 200, SAMPLE)
+    assert t.app.state.stage == "ready"
+    assert t.app.state.days.len() == 3
+    assert t.text("app/page/content/hero/temprow/temp") == "7°"
+    assert t.app.state.lab.len() == 14
+}
+
+test "city search decodes the real Open-Meteo geocoding shape and saves the choice" {
+    let t = native.Test.open<State, Msg>(State { tried_restore: true }, draw, on)
+    t.type_text("app/page/content/welcome/searchwrap/searchbox/q", "Paris")
+    t.tap("app/page/content/welcome/searchwrap/searchbox/go")
+    assert t.called("http", "fetch").contains("name=Paris")
+    t.reply("http", 200, "{\"results\":[{\"id\":1,\"name\":\"Paris\",\"latitude\":48.8566,\"longitude\":2.3522,\"country\":\"France\",\"admin1\":\"Ile-de-France\",\"timezone\":\"Europe/Paris\"}]}")
+    assert t.app.state.results.len() == 1
+    assert t.app.state.results[0].label == "Paris, Ile-de-France, France"
+    t.tap("app/page/content/welcome/searchwrap/results/r0")
+    assert t.app.state.stage == "fetching"
+    assert t.app.state.place == "Paris, Ile-de-France, France"
+    assert t.app.state.lat == 48.857
+    assert t.called("storage", "set").contains("Paris")
+}
+
+test "a bad payload fails honestly and retry keeps the place" {
+    let s = State { stage: "fetching", lat: 1.0, lon: 1.0, place: "Test place", tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("http", 200, "{\"nope\":1}")
+    assert t.app.state.stage == "error"
+    assert t.text("app/page/content/error/title") == "Something went wrong"
+    t.tap("app/page/content/error/retry")
+    assert t.app.state.stage == "fetching"
+    assert t.called("http", "fetch").contains("latitude=1.000")
+}
+
+test "units and theme switch and persist" {
+    let s = State { stage: "ready", lat: 52.37, lon: 4.9, place: "Amsterdam", temp: 7.4, tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("app/header/tools/unit")
+    assert t.app.state.unit_f == true
+    t.tap("app/header/tools/theme")
+    assert t.app.state.light == true
+    assert t.called("storage", "set").contains("light")
+}
+
+test "approximate IP location is opt-in and sets a rounded place" {
+    let t = native.Test.open<State, Msg>(State { tried_restore: true }, draw, on)
+    assert t.called("http", "fetch") == ""
+    t.tap("app/page/content/welcome/ipbox/ipbtn")
+    assert t.called("http", "fetch").contains("ipwho.is")
+    t.reply("http", 200, "{\"ip\":\"1.2.3.4\",\"success\":true,\"city\":\"Berlin\",\"region\":\"Berlin\",\"reg\":\"Berlin\",\"country\":\"Germany\",\"country_code\":\"DE\",\"latitude\":52.5200,\"longitude\":13.4050}")
+    assert t.app.state.stage == "fetching"
+    assert t.app.state.place == "Berlin, Germany (approx. IP)"
+    assert t.app.state.lat == 52.52
+    assert t.called("http", "fetch").contains("latitude=52.520")
+}
+
+test "a failing IP service keeps the welcome screen and says so" {
+    let t = native.Test.open<State, Msg>(State { tried_restore: true }, draw, on)
+    t.tap("app/page/content/welcome/ipbox/ipbtn")
+    t.reply("http", 500, "offline")
+    assert t.app.state.stage == "welcome"
+    assert t.app.state.place_err.contains("did not answer")
+}
+
+test "saving, opening and removing a place works and is persisted" {
+    let s = State { stage: "ready", lat: 52.37, lon: 4.9, place: "Amsterdam", days: [DayRow { d: "2026-12-30", hi: 9, lo: 3, rain: 1.0 }], tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("app/page/content/favrow/addfav")
+    assert t.app.state.favs.len() == 1
+    assert t.called("storage", "set").contains("Amsterdam")
+    // saving the same place twice does not duplicate it
+    t.tap("app/page/content/favrow/addfav")
+    assert t.app.state.favs.len() == 1
+    t.tap("app/nav/more")
+    assert t.app.state.tab == 4
+    t.tap("app/page/content/places/f0/del")
+    assert t.app.state.favs.len() == 0
+}
+
+test "a corrupt saved record is ignored" {
+    let t = native.Test.open<State, Msg>(State {}, draw, on)
+    t.reply("storage", 200, "{\"label\":\"Nowhere\",\"lat\":999.0,\"lon\":2.0}")
+    assert t.app.state.stage == "welcome"
+    assert t.app.state.tried_restore == true
+    assert t.app.state.place == ""
+}
+
+test "erase asks first, then forgets saved data" {
+    let s = State { stage: "ready", lat: 52.37, lon: 4.9, place: "Amsterdam", tab: 4, tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("app/page/content/privacy/erase")
+    assert t.called("alert", "ask") != ""
+    t.reply("alert", 1, "")
+    assert t.called("storage", "remove") != ""
+    assert t.app.state.place == ""
+    assert t.app.state.tab == 4
+}
+
+test "share and copy use the briefing text" {
+    let s = State { stage: "fetching", lat: 52.37, lon: 4.9, place: "Amsterdam", tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("http", 200, SAMPLE)
+    t.tap("app/page/content/actions/share")
+    assert t.called("share", "text").contains("Amsterdam")
+    assert t.called("share", "text").contains("7°")
+    t.tap("app/page/content/actions/copy")
+    assert t.called("clipboard", "copy").contains("Amsterdam")
+}
+
+test "a failed refresh keeps the last forecast on screen" {
+    let s = State { stage: "fetching", lat: 52.37, lon: 4.9, place: "Amsterdam", tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("http", 200, SAMPLE)
+    assert t.app.state.stage == "ready"
+    t.tap("app/page/content/actions/refresh")
+    t.reply("http", 500, "offline")
+    assert t.app.state.stage == "ready"
+    assert t.app.state.days.len() == 3
+    assert t.app.state.notice.contains("Could not refresh")
+    assert t.text("app/page/content/hero/temprow/temp") == "7°"
+}
+
+test "tabs show hours, week and lab content" {
+    let s = State { stage: "fetching", lat: 52.37, lon: 4.9, place: "Amsterdam", tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("http", 200, SAMPLE)
+    t.tap("app/nav/hours")
+    assert t.text("app/page/content/hours/hh") == "● NEXT 24 HOURS"
+    assert t.text("app/page/content/hours/hourcard/h0/v") == "7°"
+    t.tap("app/nav/days")
+    assert t.text("app/page/content/days/daycard/d0/top/n") == "Today"
+    assert t.text("app/page/content/days/daycard/d1/top/n") == "Tomorrow"
+    t.tap("app/nav/lab")
+    assert t.app.state.lab[0].title == "COMFORT"
+    assert t.app.state.lab[0].detail.contains("Dew point")
+}
+
+

@@ -1,0 +1,386 @@
+namespace wx.metno
+
+// MET Norway Locationforecast 2.0 compact → the canonical bundle.
+// Symbol codes are mapped to WMO weather codes; steps become hourly rows
+// (local time, approximate solar timezone — flagged by the bridge).
+// Data © MET Norway, NLOD / CC-BY 4.0. No gusts, UV, visibility, precip
+// probability or measured sun times (all null-equivalent, never invented).
+
+@derive(std.Json)
+struct MetDetails {
+    air_temperature: Option<f64>,
+    relative_humidity: Option<f64>,
+    wind_speed: Option<f64>,
+    wind_from_direction: Option<f64>,
+    air_pressure_at_sea_level: Option<f64>,
+    cloud_area_fraction: Option<f64>,
+}
+
+@derive(std.Json)
+struct MetInstant { details: Option<MetDetails> }
+
+@derive(std.Json)
+struct MetPeriodSummary { symbol_code: Option<str> }
+
+@derive(std.Json)
+struct MetPeriodDetails { precipitation_amount: Option<f64> }
+
+@derive(std.Json)
+struct MetPeriod {
+    summary: Option<MetPeriodSummary>,
+    details: Option<MetPeriodDetails>,
+}
+
+@derive(std.Json)
+struct MetData {
+    instant: Option<MetInstant>,
+    next_1_hours: Option<MetPeriod>,
+    next_6_hours: Option<MetPeriod>,
+}
+
+@derive(std.Json)
+struct MetStep { time: str, data: MetData }
+
+@derive(std.Json)
+struct MetMeta { updated_at: Option<str> }
+
+@derive(std.Json)
+struct MetProps { timeseries: Vec<MetStep>, meta: Option<MetMeta> }
+
+@derive(std.Json)
+struct MetGeometry { coordinates: Option<Vec<f64>> }
+
+@derive(std.Json)
+struct MetPayload { properties: MetProps, geometry: Option<MetGeometry> }
+
+pub struct MetOut {
+    pub bundle: wx.providers.Bundle,
+    pub updated_at: str,
+    pub elevation: f64,
+}
+
+// The well-known symbol → WMO table (anything unknown falls back to 3 = overcast;
+// 0 means "no code" and is resolved by the caller).
+pub fn met_symbol_to_wmo(raw: str) -> u64 {
+    if raw.len() == 0 { return 0 }
+    let parts = raw.split("_")
+    let base = parts[0]
+    if base == "unknown" { return 0 }
+    match base {
+        "clearsky" => 0,
+        "fair" => 1,
+        "partlycloudy" => 2,
+        "cloudy" => 3,
+        "fog" => 45,
+        "lightrainshowers" => 80,
+        "rainshowers" => 80,
+        "heavyrainshowers" => 82,
+        "lightrain" => 51,
+        "rain" => 61,
+        "heavyrain" => 65,
+        "lightsleet" => 66,
+        "sleet" => 66,
+        "heavysleet" | "heavysleet" => 67,
+        "lightsnow" => 71,
+        "snow" => 73,
+        "heavysnow" => 75,
+        "lightsnowshowers" => 85,
+        "snowshowers" => 85,
+        "heavysnowshowers" => 86,
+        "thunder" | "thunderstorm" | "thunderstormday" | "thunderstormnight" => 95,
+        _ => symbol_fallback(base),
+    }
+}
+
+// Contains-based fallbacks for symbols not in the table.
+fn symbol_fallback(base: str) -> u64 {
+    if base.contains("thunder") { return 95 }
+    if base.contains("snow") {
+        if base.contains("showers") { return if base.contains("heavy") { 86 } else { 85 } }
+        return if base.contains("heavy") { 75 } else { if base.contains("light") { 71 } else { 73 } }
+    }
+    if base.contains("sleet") { return if base.contains("heavy") { 67 } else { 66 } }
+    if base.contains("rain") {
+        if base.contains("showers") { return if base.contains("heavy") { 82 } else { 80 } }
+        return if base.contains("heavy") { 65 } else { if base.contains("light") { 51 } else { 61 } }
+    }
+    0
+}
+
+fn orz(o: Option<f64>) -> f64 { o ?? 0.0 }
+
+/// Approximate solar timezone for a longitude (seconds east of UTC).
+pub fn approx_offset_sec(lon: f64) -> i64 {
+    let quarters = (lon / 15.0).round().to_i64()
+    quarters * 3600
+}
+
+/// UTC ISO "…:00:00Z" → local "YYYY-MM-DDTHH:MM" for the offset.
+fn iso_local(utc_ms: f64, off_sec: i64) -> str { wx.chrono.local_iso(utc_ms, off_sec) }
+
+/// Day/night from the solar hour (UTC hour + lon/15 wrapped into [0,24)).
+fn is_day_at(utc_ms: f64, lon: f64) -> bool {
+    let h = wx.chrono.num_of(wx.chrono.local_iso(utc_ms, 0), 11, 13) + (lon / 15.0).to_i64()
+    let solar = ((h % 24) + 24) % 24
+    solar >= 6 && solar < 18
+}
+
+pub fn normalize_met(json_text: str, lat: f64, lon: f64, now_ms: f64) -> MetOut fails { std.json.Bad } {
+    let p: MetPayload = std.json.decode(json_text)?
+    let off = approx_offset_sec(lon)
+    let n = p.properties.timeseries.len()
+    // keep only steps at/after (now - 1h), like the reference implementation
+    let upcoming: Vec<u64> = Vec.with_capacity(n)
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        let t = wx.chrono.parse_iso_ms(p.properties.timeseries[i].time)
+        if t >= now_ms - 3600000.0 { upcoming.push(i) }
+        continue(i + 1)
+    }
+    // zero upcoming steps is not a decode failure; return an empty bundle and
+    // let the bridge treat empty hourly/daily as "malformed MET response"
+    if upcoming.len() == 0 {
+        return MetOut {
+            bundle: wx.providers.Bundle {
+                timezone: "", utc_offset_seconds: off, lat: lat, lon: lon,
+                current: wx.providers.Current {
+                    time: "", temp: 0.0, feels: 0.0, humidity: 0.0, is_day: true, precip_mm: 0.0,
+                    code: 0, cloud: 0.0, pressure: 0.0, wind: 0.0, wind_dir: 0.0, gusts: 0.0,
+                },
+                hourly: Vec.new(), daily: Vec.new(),
+            },
+            updated_at: "", elevation: 0.0,
+        }
+    }
+    // current = first step at/after now, else the first upcoming step
+    let cur_idx: u64 = 0
+    loop (k: u64 = 0) {
+        if k >= upcoming.len() { break }
+        if wx.chrono.parse_iso_ms(p.properties.timeseries[upcoming[k]].time) >= now_ms {
+            cur_idx = k
+            break
+        }
+        cur_idx = k
+        continue(k + 1)
+    }
+    // ——— hourly rows: steps on the hour, up to 96 ———
+    let hourly: Vec<wx.providers.Hour> = Vec.with_capacity(upcoming.len())
+    loop (k: u64 = 0) {
+        if k >= upcoming.len() || hourly.len() >= 96 { break }
+        let s = p.properties.timeseries[upcoming[k]]
+        if !s.time.ends_with(":00:00Z") { continue(k + 1) }
+        let det = s.data.instant ?? MetInstant { details: .None }
+        let d = det.details ?? MetDetails {
+            air_temperature: .None, relative_humidity: .None, wind_speed: .None,
+            wind_from_direction: .None, air_pressure_at_sea_level: .None, cloud_area_fraction: .None,
+        }
+        let p1 = period_precip(s.data.next_1_hours)
+        let p6 = period_precip(s.data.next_6_hours)
+        let sym = period_symbol(s.data.next_1_hours)
+        let sym6 = period_symbol(s.data.next_6_hours)
+        let code_raw = if sym.len() > 0 { sym } else { sym6 }
+        let code = sym_code(code_raw)
+        let t_ms = wx.chrono.parse_iso_ms(s.time)
+        let wind_ms = orz(d.wind_speed)
+        let precip: f64 = if p1 >= 0.0 { p1 } else { if p6 >= 0.0 { p6 / 6.0 } else { 0.0 } }
+        hourly.push(wx.providers.Hour {
+            valid: d.air_temperature.is_some(),
+            time: iso_local(t_ms, off),
+            temp: orz(d.air_temperature),
+            feels: orz(d.air_temperature),
+            humidity: orz(d.relative_humidity),
+            precip_prob: 0,
+            precip_mm: precip,
+            code: code,
+            cloud: orz(d.cloud_area_fraction),
+            visibility_km: 0.0,
+            wind: wx.feels.round1(wind_ms * 3.6),
+            wind_dir: orz(d.wind_from_direction),
+            gusts: 0.0,
+            uv: 0.0,
+            is_day: is_day_at(t_ms, lon),
+            pressure: orz(d.air_pressure_at_sea_level),
+        })
+        continue(k + 1)
+    }
+
+    // ——— daily rows: group upcoming steps by local date ———
+    let dates: Vec<str> = Vec.new()
+    let per_date: Vec<Vec<u64>> = Vec.new()
+    loop (k: u64 = 0) {
+        if k >= upcoming.len() { break }
+        let s = p.properties.timeseries[upcoming[k]]
+        let date = wx.chrono.date_of(iso_local(wx.chrono.parse_iso_ms(s.time), off)).clone()
+        let found: u64 = 99999
+        loop (j: u64 = 0) {
+            if j >= dates.len() { break }
+            if dates[j] == date { found = j }
+            continue(j + 1)
+        }
+        if found == 99999 {
+            dates.push(date)
+            let v: Vec<u64> = Vec.new()
+            per_date.push(move v)
+            found = dates.len() - 1
+        }
+        per_date[found].push(k)
+        continue(k + 1)
+    }
+    let daily: Vec<wx.providers.Day> = Vec.with_capacity(dates.len())
+    loop (j: u64 = 0) {
+        if j >= dates.len() || daily.len() >= 9 { break }
+        let g = per_date[j]
+        // mode code with severe-weather weighting
+        let codes: Vec<u64> = Vec.new()
+        let counts: Vec<u64> = Vec.new()
+        loop (a: u64 = 0) {
+            if a >= g.len() { break }
+            let s = p.properties.timeseries[upcoming[g[a]]]
+            let sym = if period_symbol(s.data.next_1_hours).len() > 0 { period_symbol(s.data.next_1_hours) } else { period_symbol(s.data.next_6_hours) }
+            let c = sym_code_raw(sym)
+            if c == 0 { continue(a + 1) }
+            let seen: u64 = 99999
+            loop (b: u64 = 0) {
+                if b >= codes.len() { break }
+                if codes[b] == c { seen = b }
+                continue(b + 1)
+            }
+            if seen == 99999 { codes.push(c); counts.push(1) } else { counts[seen] = counts[seen] + 1 }
+            continue(a + 1)
+        }
+        let code: u64 = 3
+        let best: f64 = 0.0
+        loop (b: u64 = 0) {
+            if b >= codes.len() { break }
+            let w = counts[b].to_f64() + (if is_severe_code(codes[b]) { g.len().to_f64() * 0.25 } else { 0.0 })
+            if w > best { best = w; code = codes[b] }
+            continue(b + 1)
+        }
+        // min/max temps, precip total, max wind
+        let tmax: f64 = -999.0
+        let tmin: f64 = 999.0
+        let any_temp: bool = false
+        let precip_total: f64 = 0.0
+        let wmax_ms: f64 = 0.0
+        let any_wind: bool = false
+        loop (a: u64 = 0) {
+            if a >= g.len() { break }
+            let s = p.properties.timeseries[upcoming[g[a]]]
+            let det = s.data.instant ?? MetInstant { details: .None }
+            let d = det.details ?? MetDetails {
+                air_temperature: .None, relative_humidity: .None, wind_speed: .None,
+                wind_from_direction: .None, air_pressure_at_sea_level: .None, cloud_area_fraction: .None,
+            }
+            if d.air_temperature.is_some() {
+                any_temp = true
+                let t = orz(d.air_temperature)
+                if t > tmax { tmax = t }
+                if t < tmin { tmin = t }
+            }
+            let p1 = period_precip(s.data.next_1_hours)
+            let p6 = period_precip(s.data.next_6_hours)
+            precip_total = precip_total + (if p1 >= 0.0 { p1 } else { if p6 >= 0.0 { p6 } else { 0.0 } })
+            if d.wind_speed.is_some() {
+                any_wind = true
+                let w = orz(d.wind_speed)
+                if w > wmax_ms { wmax_ms = w }
+            }
+            continue(a + 1)
+        }
+        daily.push(wx.providers.Day {
+            valid: any_temp,
+            date: dates[j].clone(),
+            code: code,
+            max_temp: if any_temp { wx.feels.round1(tmax) } else { 0.0 },
+            min_temp: if any_temp { wx.feels.round1(tmin) } else { 0.0 },
+            feels_max: 0.0,
+            feels_min: 0.0,
+            sunrise: "",
+            sunset: "",
+            daylight_sec: 0.0,
+            uv_max: 0.0,
+            precip_mm: wx.feels.round2(precip_total),
+            precip_prob: 0,
+            wind_max: if any_wind { wx.feels.round1(wmax_ms * 3.6) } else { 0.0 },
+            gusts_max: 0.0,
+        })
+        continue(j + 1)
+    }
+
+    // ——— current ———
+    let cs = p.properties.timeseries[upcoming[cur_idx]]
+    let det = cs.data.instant ?? MetInstant { details: .None }
+    let d = det.details ?? MetDetails {
+        air_temperature: .None, relative_humidity: .None, wind_speed: .None,
+        wind_from_direction: .None, air_pressure_at_sea_level: .None, cloud_area_fraction: .None,
+    }
+    let sym = period_symbol(cs.data.next_1_hours)
+    let sym6 = period_symbol(cs.data.next_6_hours)
+    let cur_sym = if sym.len() > 0 { sym } else { sym6 }
+    let cur_code = sym_code(cur_sym)
+    let cur_ms = wx.chrono.parse_iso_ms(cs.time)
+    let is_day = if cur_sym.ends_with("_day") { true } else { if cur_sym.ends_with("_night") { false } else { is_day_at(cur_ms, lon) } }
+    let p1 = period_precip(cs.data.next_1_hours)
+    let wind_ms = orz(d.wind_speed)
+    let bundle = wx.providers.Bundle {
+        timezone: "",
+        utc_offset_seconds: off,
+        lat: lat,
+        lon: lon,
+        current: wx.providers.Current {
+            time: iso_local(cur_ms, off),
+            temp: orz(d.air_temperature),
+            feels: orz(d.air_temperature),
+            humidity: orz(d.relative_humidity),
+            is_day: is_day,
+            precip_mm: if p1 >= 0.0 { p1 } else { 0.0 },
+            code: cur_code,
+            cloud: orz(d.cloud_area_fraction),
+            pressure: orz(d.air_pressure_at_sea_level),
+            wind: if d.wind_speed.is_some() { wx.feels.round1(wind_ms * 3.6) } else { 0.0 },
+            wind_dir: orz(d.wind_from_direction),
+            gusts: 0.0,
+        },
+        hourly: move hourly,
+        daily: move daily,
+    }
+    let updated = match p.properties.meta {
+        .Some(m) => m.updated_at ?? "",
+        .None => "",
+    }
+    let elev = match p.geometry {
+        .Some(g) => match g.coordinates {
+            .Some(c) => if c.len() >= 3 { orz(c.get_cloned(2)) } else { 0.0 },
+            .None => 0.0,
+        },
+        .None => 0.0,
+    }
+    MetOut { bundle: move bundle, updated_at: move updated, elevation: elev }
+}
+
+// WMO codes weighted as severe in the daily mode-code election.
+fn is_severe_code(c: u64) -> bool { c == 95 || c == 96 || c == 99 || c == 65 || c == 82 || c == 75 || c == 86 }
+
+// period helpers: -1.0 encodes "no amount" (negative precip is impossible)
+fn period_precip(p: Option<MetPeriod>) -> f64 {
+    match p {
+        .Some(pp) => match pp.details {
+            .Some(d) => match d.precipitation_amount { .Some(v) => v, .None => -1.0 },
+            .None => -1.0,
+        },
+        .None => -1.0,
+    }
+}
+
+fn period_symbol(p: Option<MetPeriod>) -> str {
+    match p {
+        .Some(pp) => match pp.summary {
+            .Some(su) => match su.symbol_code { .Some(s) => s.clone(), .None => "" },
+            .None => "",
+        },
+        .None => "",
+    }
+}
+
+fn sym_code(s: str) -> u64 { let c = met_symbol_to_wmo(s); if c == 0 { 3 } else { c } }
+fn sym_code_raw(s: str) -> u64 { met_symbol_to_wmo(s) }

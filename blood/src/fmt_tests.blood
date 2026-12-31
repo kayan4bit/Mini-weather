@@ -1,0 +1,15 @@
+namespace wx.fmt
+
+test "fixed formats 0 to 3 decimals" {
+    assert fixed(52.52, 0) == "53"
+    assert fixed(52.52, 1) == "52.5"
+    assert fixed(52.52, 2) == "52.52"
+    assert fixed(52.52, 3) == "52.520"
+}
+
+test "fixed pads leading zeros and keeps the sign" {
+    assert fixed(1.004, 3) == "1.004"
+    assert fixed(-0.5, 2) == "-0.50"
+    assert fixed(-13.405, 3) == "-13.405"
+    assert fixed(0.0, 3) == "0.000"
+}

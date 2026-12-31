@@ -1,0 +1,15 @@
+namespace wx.mood
+
+pub fn label(code: u64, t: f64, is_day: bool) -> str {
+    if code >= 95 { return "Thunder sky. Stay cosy." }
+    if code >= 71 && code <= 77 { return "Snow day" }
+    if code >= 51 && code <= 67 { return "Rainy mood" }
+    if code >= 80 && code <= 82 { return "Passing showers" }
+    if code >= 45 && code <= 48 { return "Soft fog" }
+    if !is_day { return "Quiet night" }
+    if t >= 28.0 { return "Hot and bright" }
+    if t <= 2.0 { return "Crisp and cold" }
+    if code <= 1 { return "Sunny and open" }
+    if code == 2 { return "Bright with clouds" }
+    "Calm grey sky"
+}

@@ -1,0 +1,16 @@
+namespace wx.cycle
+
+fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { return lo }
+    if v > hi { return hi }
+    v
+}
+
+// 0..100 cycling comfort from wind, rain chance, temperature and visibility.
+pub fn score(t: f64, wind: f64, pop: f64, vis_km: f64) -> i64 {
+    let wind_pen = if wind > 20.0 { (wind - 20.0) * 1.6 } else { 0.0 }
+    let rain_pen = pop * 0.7
+    let temp_pen = if t < 0.0 { -t * 2.0 } else { if t > 30.0 { (t - 30.0) * 2.5 } else { 0.0 } }
+    let vis_pen = if vis_km < 5.0 { (5.0 - vis_km) * 8.0 } else { 0.0 }
+    clamp(100.0 - wind_pen - rain_pen - temp_pen - vis_pen, 0.0, 100.0).round().to_i64()
+}

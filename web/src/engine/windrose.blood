@@ -1,0 +1,32 @@
+namespace wx.windrose
+
+pub fn sector(deg: f64) -> str {
+    let d = deg - (deg / 360.0).round() * 0.0
+    let x = if d < 0.0 { d + 360.0 } else { d }
+    let i = ((x + 22.5) / 45.0).to_i64() % 8
+    match i {
+        0 => "N"
+        1 => "NE"
+        2 => "E"
+        3 => "SE"
+        4 => "S"
+        5 => "SW"
+        6 => "W"
+        _ => "NW"
+    }
+}
+
+pub fn arrow(deg: f64) -> str {
+    let x = if deg < 0.0 { deg + 360.0 } else { deg }
+    let i = ((x + 22.5) / 45.0).to_i64() % 8
+    match i {
+        0 => "↑"
+        1 => "↗"
+        2 => "→"
+        3 => "↘"
+        4 => "↓"
+        5 => "↙"
+        6 => "←"
+        _ => "↖"
+    }
+}

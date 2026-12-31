@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BloodyWeather — live weather, written in Blood</title>
+<meta name="description" content="BloodyWeather: live weather, hourly and 7-day forecasts, air quality and a Blood weather lab. The whole site is written in Blood with Blood Native. No cookies, no tracking, no API keys.">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.open-meteo.com https://air-quality-api.open-meteo.com https://geocoding-api.open-meteo.com https://ipwho.is; worker-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<link rel="stylesheet" href="blood-native.css">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<div id="phone"><div id="app"></div><div id="problem" hidden><b></b><pre></pre></div></div>
+<div id="announced" aria-live="polite"></div>
+<script type="application/json" id="pictures">[]</script>
+<script type="module" src="runtime.js"></script>
+</body>
+</html>

@@ -657,6 +657,9 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
                 v.text("feels", "Feels ${s.feels}°  ·  Dew ${wx.dew.dew_point(s.temp.to_f64(), hum.to_f64()).round().to_i64()}°  ·  ${wx.beaufort.text(s.wind.to_f64())}", native.Style { font_size: 13.0, color: DIM })
                 if s.days.len() > 0 {
                     v.text("hilo", "High ${s.days[0].hi}°  ·  Low ${s.days[0].lo}°  ·  UV ${s.days[0].uv}", native.Style { font_size: 13.0, color: TEXT })
+                    let wb = wx.wetbulb.wet_bulb(s.temp.to_f64(), hum.to_f64()).round().to_i64()
+                    let hx = wx.humidex.humidex(s.temp.to_f64(), hum.to_f64())
+                    v.text("lab", "Wet bulb ${wb}° · Humidex ${hx.round().to_i64()} (${wx.humidex.band(hx)}) · UV ${wx.uv.band(s.days[0].uv.to_f64())}", native.Style { font_size: 13.0, color: DIM })
                     if s.days[0].sr.len() > 0 && s.days[0].ss.len() > 0 {
                         v.text("sun", "Sunrise ${s.days[0].sr}  ·  Sunset ${s.days[0].ss}", native.Style { font_size: 13.0, color: DIM, tabular: true })
                     }

@@ -1,0 +1,12 @@
+namespace wx.vis
+
+pub fn band(km: f64) -> str {
+    if km >= 20.0 { return "Crystal clear" }
+    if km >= 10.0 { return "Clear" }
+    if km >= 4.0 { return "Good" }
+    if km >= 1.0 { return "Haze" }
+    if km >= 0.2 { return "Mist" }
+    "Fog"
+}
+
+pub fn low(km: f64) -> bool { km < 4.0 }

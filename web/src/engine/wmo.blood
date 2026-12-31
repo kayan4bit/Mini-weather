@@ -1,0 +1,45 @@
+namespace wx.wmo
+
+// WMO 4677 weather codes → names, icon keys and precipitation class.
+
+pub struct CodeInfo { pub icon: u64, pub desc: str, pub wet: bool, pub snowy: bool, pub thunder: bool, pub freezing: bool }
+
+// icon ids: 0 sun, 1 moon, 2 cloud-sun, 3 cloud-moon, 4 clouds, 5 fog, 6 sleet,
+// 7 drizzle, 8 rain, 9 snow, 10 thunder
+pub fn info(code: u64) -> CodeInfo {
+    match code {
+        0 => CodeInfo { icon: 0, desc: "Clear sky", wet: false, snowy: false, thunder: false, freezing: false }
+        1 => CodeInfo { icon: 2, desc: "Mainly clear", wet: false, snowy: false, thunder: false, freezing: false }
+        2 => CodeInfo { icon: 2, desc: "Partly cloudy", wet: false, snowy: false, thunder: false, freezing: false }
+        3 => CodeInfo { icon: 4, desc: "Overcast", wet: false, snowy: false, thunder: false, freezing: false }
+        45 => CodeInfo { icon: 5, desc: "Fog", wet: false, snowy: false, thunder: false, freezing: false }
+        48 => CodeInfo { icon: 5, desc: "Rime fog", wet: false, snowy: false, thunder: false, freezing: false }
+        51 => CodeInfo { icon: 7, desc: "Light drizzle", wet: true, snowy: false, thunder: false, freezing: false }
+        53 => CodeInfo { icon: 7, desc: "Drizzle", wet: true, snowy: false, thunder: false, freezing: false }
+        55 => CodeInfo { icon: 7, desc: "Heavy drizzle", wet: true, snowy: false, thunder: false, freezing: false }
+        56 => CodeInfo { icon: 6, desc: "Freezing drizzle", wet: true, snowy: false, thunder: false, freezing: true }
+        57 => CodeInfo { icon: 6, desc: "Freezing drizzle", wet: true, snowy: false, thunder: false, freezing: true }
+        61 => CodeInfo { icon: 8, desc: "Light rain", wet: true, snowy: false, thunder: false, freezing: false }
+        63 => CodeInfo { icon: 8, desc: "Rain", wet: true, snowy: false, thunder: false, freezing: false }
+        65 => CodeInfo { icon: 8, desc: "Heavy rain", wet: true, snowy: false, thunder: false, freezing: false }
+        66 => CodeInfo { icon: 6, desc: "Freezing rain", wet: true, snowy: false, thunder: false, freezing: true }
+        67 => CodeInfo { icon: 6, desc: "Freezing rain", wet: true, snowy: false, thunder: false, freezing: true }
+        71 => CodeInfo { icon: 9, desc: "Light snow", wet: true, snowy: true, thunder: false, freezing: true }
+        73 => CodeInfo { icon: 9, desc: "Snow", wet: true, snowy: true, thunder: false, freezing: true }
+        75 => CodeInfo { icon: 9, desc: "Heavy snow", wet: true, snowy: true, thunder: false, freezing: true }
+        77 => CodeInfo { icon: 9, desc: "Snow grains", wet: true, snowy: true, thunder: false, freezing: true }
+        80 => CodeInfo { icon: 8, desc: "Light showers", wet: true, snowy: false, thunder: false, freezing: false }
+        81 => CodeInfo { icon: 8, desc: "Showers", wet: true, snowy: false, thunder: false, freezing: false }
+        82 => CodeInfo { icon: 8, desc: "Violent showers", wet: true, snowy: false, thunder: false, freezing: false }
+        85 => CodeInfo { icon: 9, desc: "Snow showers", wet: true, snowy: true, thunder: false, freezing: false }
+        86 => CodeInfo { icon: 9, desc: "Heavy snow showers", wet: true, snowy: true, thunder: false, freezing: false }
+        95 => CodeInfo { icon: 10, desc: "Thunderstorm", wet: true, snowy: false, thunder: true, freezing: false }
+        96 => CodeInfo { icon: 10, desc: "Thunderstorm with hail", wet: true, snowy: false, thunder: true, freezing: false }
+        99 => CodeInfo { icon: 10, desc: "Severe thunderstorm with hail", wet: true, snowy: false, thunder: true, freezing: false }
+        _ => CodeInfo { icon: 2, desc: "Unknown", wet: false, snowy: false, thunder: false, freezing: false }
+    }
+}
+
+pub fn is_wet(code: u64) -> bool { info(code).wet }
+pub fn is_snowy(code: u64) -> bool { info(code).snowy }
+pub fn is_thunder(code: u64) -> bool { info(code).thunder }

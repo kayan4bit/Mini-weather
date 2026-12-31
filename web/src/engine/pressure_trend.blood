@@ -1,0 +1,16 @@
+namespace wx.pressure
+
+// Change in hPa over three hours.
+pub fn label(delta: f64) -> str {
+    if delta >= 3.0 { return "Rising fast" }
+    if delta >= 1.0 { return "Rising" }
+    if delta <= -3.0 { return "Falling fast" }
+    if delta <= -1.0 { return "Falling" }
+    "Steady"
+}
+
+pub fn hint(delta: f64) -> str {
+    if delta >= 1.0 { return "Fair weather is likely." }
+    if delta <= -1.0 { return "Rain or wind may come." }
+    "The weather should hold."
+}

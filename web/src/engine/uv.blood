@@ -1,0 +1,22 @@
+namespace wx.uv
+
+pub fn band(uv: f64) -> str {
+    if uv < 1.0 { return "Low" }
+    if uv < 3.0 { return "Low" }
+    if uv < 6.0 { return "Moderate" }
+    if uv < 8.0 { return "High" }
+    if uv < 11.0 { return "Very high" }
+    "Extreme"
+}
+
+pub fn burn_minutes(uv: f64) -> i64 {
+    if uv < 1.0 { return 0 }
+    (200.0 / uv).round().to_i64()
+}
+
+pub fn advice(uv: f64) -> str {
+    if uv < 3.0 { return "No protection needed." }
+    if uv < 6.0 { return "Use sunscreen and shade at noon." }
+    if uv < 8.0 { return "Sunscreen, hat and shade." }
+    "Avoid the sun around noon."
+}

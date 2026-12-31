@@ -1,0 +1,23 @@
+namespace wx.stargaze
+
+fn clamp(v: f64) -> f64 {
+    if v < 0.0 { return 0.0 }
+    if v > 100.0 { return 100.0 }
+    v
+}
+
+// 0..100 stargazing score from cloud cover (%), humidity, moon light (0..1) and visibility (km).
+pub fn score(cloud: f64, rh: f64, moon: f64, vis_km: f64) -> i64 {
+    let cloud_pen = cloud * 0.75
+    let hum_pen = if rh > 60.0 { (rh - 60.0) * 0.5 } else { 0.0 }
+    let moon_pen = moon * 20.0
+    let vis_pen = if vis_km < 15.0 { (15.0 - vis_km) * 3.0 } else { 0.0 }
+    clamp(100.0 - cloud_pen - hum_pen - moon_pen - vis_pen).round().to_i64()
+}
+
+pub fn label(score: i64) -> str {
+    if score >= 75 { return "Clear skies for stars" }
+    if score >= 50 { return "Decent stargazing" }
+    if score >= 25 { return "Some gaps in the clouds" }
+    "Cloudy night"
+}

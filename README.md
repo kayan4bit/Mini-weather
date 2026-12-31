@@ -1,156 +1,106 @@
-# BloodyWeather — the 3D global weather platform, written in Blood
+# BloodyWeather 5.0 — weather written in Blood
 
-**An interactive 3D Earth with live global weather. Every computation — every
-normaliser, forecast insight and garden — is written in
-[Blood](https://blood-lang.org) and compiled to WebAssembly.**
+Live weather for the whole planet: current conditions, the next 24 hours, 7 days,
+air quality, forecast advisories and a 14-card weather lab. Every line of app
+code on the website and on Android is **Blood**, built with **Blood Native**.
 
-BloodyWeather pairs a WebGL 3D globe with a real meteorological engine:
-multi-provider open data with an honest fallback chain, Doppler radar, air
-quality, official alerts, a weather-grown garden and a roast machine. The
-visual identity follows the Blood language's dark crimson aesthetic.
+- **Website**: <https://bloodyweather.freebuff.site> — a Blood Native web app
+  (`app.wasm` + the Blood Native runtime). No JavaScript framework. No
+  three.js. No service worker. No external fonts, images or scripts.
+- **Android**: Blood Native (Plasma) APK, arm64-v8a, version 5.0.0 build 6.
+  Releases: <https://github.com/kayan4bit/Mini-weather/releases>
+- **Engine**: 36 `wx.*` Blood modules shared by both apps — forecast decoding,
+  advisories, comfort, UV, wind, pressure, pollen, laundry, stargazing, fishing,
+  garden, roast, and more.
 
-**No API keys. No cookies. No tracking. No ads. No accounts. Your device fetches
-the data directly from the providers.**
+## Why it is fast
+- One WebAssembly file and one small runtime file. Nothing else loads.
+- Measured on the preview build: `runtime.js` 28 KB and `app.wasm` 289 KB over
+  the wire (gzip), HTML complete in 0.85 s, first screen with live Berlin data
+  in about 1.4 s on a cold load in the test browser.
+- No 3D globe, no map tiles, no icon fonts, no client-side framework. Views are
+  drawn by Blood Native straight to the DOM.
 
-![BloodyWeather](icons/icon.svg)
+## Security and privacy
+- Strict Content-Security-Policy in both the HTML meta tag and the worker
+  header: `default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, no
+  inline scripts, no remote scripts.
+- `connect-src` allows only `'self'` and the four provider hosts:
+  `api.open-meteo.com`, `air-quality-api.open-meteo.com`,
+  `geocoding-api.open-meteo.com`, `ipwho.is`.
+- HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`, COOP, CORP, `Permissions-Policy` (no camera,
+  microphone, geolocation, payment or USB).
+- No cookies, no analytics, no server logic, no accounts. The deploy worker
+  serves six static files and adds headers. All app logic is in Blood.
+- Coordinates are rounded to 3 decimals (about 110 m) before every request.
+- `ipwho.is` is called only when the user taps "Find me by IP (approximate)".
+  It is never called in the background.
+- Saved data stays in the browser: one key `blood-native:bw` holds the last
+  place, saved places (max 20), unit choices and theme. "Erase all saved data"
+  in the More tab removes it after a confirmation. Invalid saved records are
+  dropped on load.
+- The Android app stores its saved place encrypted with AES-256-GCM through
+  the Android Keystore, and has no WebView, no JavaScript and no push server.
 
-## The architecture — Blood all the way down
-
+## The website (all Blood)
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│  blood/                          the engine — 100% Blood           │
-│    src/providers.blood             Open-Meteo JSON → typed bundle │
-│    src/metno.blood                 MET Norway symbol/time decode  │
-│    src/nws.blood                   NWS alerts + gridpoints        │
-│    src/wttr.blood                   wttr.in j1 (all-string values) │
-│    src/chrono.blood                 civil dates, ISO/12h/durations│
-│    src/astro.blood                   subsolar, sun times, moon     │
-│    src/feels.blood                   wind chill + heat index      │
-│    src/insights.blood                outfit, windows, advisories   │
-│    src/garden.blood                  the weather garden           │
-│    src/roast.blood                   the roast machine            │
-│    src/bridge.blood                  the wasm export surface       │
-│    wx.wasm                           built engine (~470 KB)        │
-├──────────────────────────────────────────────────────────────────┤
-│  js/                             the browser platform layer        │
-│    blood.js                          the bridge to wx.wasm         │
-│    data/*.js                         fetching, caching, fallbacks  │
-│    views/*.js                          the UI, WebGL globe, charts │
-│    sw.js                            offline shell                  │
-└──────────────────────────────────────────────────────────────────┘
+web/
+  src/main.blood      the whole site: state, update, views, tests (all Blood)
+  src/engine/         36 wx.* Blood modules synced from blood/src
+  src/package.blood   Blood Native package
+  index.html          static shell (loads runtime.js, no inline script)
+  blood-native.css    Blood Native web framework styles
+  site.css            page frame styles
+  worker.js           deploy plumbing: serves dist/ with security headers
+  scripts/build-web.sh
 ```
+The site has five tabs, drawn by Blood Native from Blood state:
 
-Every normaliser and every piece of advice math runs inside the Blood engine:
-Open-Meteo, MET Norway, wttr.in and NWS gridpoints decoding, astronomy,
-feels-like science, activity windows, daily briefings, derived advisories,
-the garden and the roast. JavaScript fetches (with `credentials: 'omit'`,
-`referrerPolicy: 'no-referrer'`), renders, and owns the browser-only APIs —
-WebGL, the service worker, geolocation — which no compiled language replaces.
+- **Now** — city search, hero (temperature, feels-like cause, high/low, UV,
+  sunrise/sunset, humidity dots, cloud, air quality), six reading tiles
+  (wind, humidity, pressure with 3-hour trend, UV, visibility, rain chance),
+  advisories, Refresh, Share and Copy buttons, Save this place.
+- **Hours** — next 24 hours with conditions, rain chance and temperature.
+- **7 Days** — week rows with weekday names, high/low, rain chance, sun times,
+  UV, rain total and the best day outdoors.
+- **Lab** — 14 readings: comfort (dew point, wet bulb, humidex), wind, UV,
+  pressure, hydration, running, cycling, stargazing, laundry, sleep, pollen,
+  painting, fishing and mood.
+- **More** — saved places (open/remove), units (°C/°F, km/h/mph), theme
+  (Dark dot matrix / Light paper), privacy details, erase all data, about.
 
-`blood test` runs the engine's 48 fixture- and almanac-verified tests natively;
-`node --test tests/` runs the 68 app tests, which load `wx.wasm` and exercise
-the real engine.
+## Android app (all Blood)
+`mobile/src/main.blood` (921 lines + 36 engine files) is a Blood Native app:
+welcome and error search, hero with UV/sun times and the new wet bulb, humidex
+and UV lab line, next hours, 7 days, advisories, local severe-alert
+notifications, encrypted saved place, share, forget. The latest APK is
+`mobile/build/BloodyWeather-5.0.0.apk` (SHA-256 in the `.sha256` file beside
+it). A GitHub Actions workflow `.github/workflows/release.yml` publishes the
+tag `v<version>` and the release with the APK and checksum whenever the app
+version changes.
 
-## Install and develop
-
-No build step, no dependencies, no configuration:
-
+## Build and test
 ```sh
-git clone https://github.com/kayan4bit/Mini-weather
-cd Mini-weather
-bash scripts/setup.sh               # restore the sha256-pinned vendor assets
-bash blood/scripts/build.sh          # build the engine (needs Blood 0.0.28+ and Clang 16+)
-python3 -m http.server 8000     # any static server
-open http://localhost:8000
+# Web (needs Blood 0.0.28, Clang and wasm-ld, and a blood-native checkout)
+./web/scripts/build-web.sh          # writes dist/
+cd $HOME/blood-native
+node packages/blood-native/bin/blood-native.mjs test --project <repo>/web
+
+# Engine
+cd blood && blood test              # 71 engine tests
+
+# Android app
+node packages/blood-native/bin/blood-native.mjs test --project <repo>/mobile
 ```
+See README-BLOOD.md for the detailed Blood build and test record.
 
-That's the whole setup. There are no API keys to obtain and no environment
-variables to set — every provider is key-free (see below). The
-[engine CI](.github/workflows/engine.yml) builds `wx.wasm` and restores the
-vendored assets on every push, so a fresh clone is usually already runnable.
-
-## The providers — all open, all key-free
-
-Your browser talks to the providers directly. Nothing proxies through us.
-
-| Provider | Provides | Licence |
-|---|---|---|
-| **Open-Meteo** | Primary forecast: hourly + 16-day, cross-checked against ECMWF IFS | CC-BY 4.0 |
-| **MET Norway** (Yr) | Fallback forecast, Nordic-RR | NLOD / CC-BY 4.0 |
-| **US National Weather Service** | Official severe alerts + US fallback | Public domain |
-| **RainViewer** | Doppler radar composites + nowcast | Free tier |
-| **CARTO** (OSM data) | Dark radar basemap tiles | ODbL data / free tiles |
-| **Open-Meteo Archive** (ERA5) | Historical weather for the garden | CC-BY 4.0 |
-| **Open-Meteo Geocoding** | City search | CC-BY 4.0 |
-| **BigDataCloud** | Reverse geocoding for GPS locate | Free tier |
-| **ipwho.is** | Opt-in only: approximate location when GPS is denied (off by default) | Free tier |
-| **wttr.in** | Last-resort text weather | Custom |
-
-If a provider is down or rate-limited, the app says so honestly — a badge
-shows which source produced the data and whether it is a limited fallback or
-stale cache. Simulated things (the garden's plant layout, the roast machine,
-soundscapes) are labelled as such; they never masquerade as measurements.
-
-## The features
-
-- **3D Earth** — day/night shading from the real subsolar point, city lights,
-  atmospheric glow, stars, 7 weather layers (temperature, precipitation, wind,
-  pressure, humidity, clouds, visibility), animated wind particles, storm
-  cells, NWS warning polygons, radar overlay, fly-to search, timeline.
-- **Real location** — GPS when you allow it. Coordinates are rounded to
-  about 110 m before any request. If GPS is denied, you search for a place —
-  an IP-based city estimate is opt-in in Settings → Privacy.
-- **Share & read aloud** — copy or share a plain-text weather summary, or
-  let the browser read the briefing out loud (on-device speech, no network).
-- **Weather lab** — 20 Blood modules on the dashboard: dew point, wet bulb,
-  humidex, Beaufort, UV burn time, pressure trend, hydration, running, cycling,
-  stargazing, laundry, sleep, pollen, paint drying, fishing and mood.
-- **Forecasts** — interactive hourly chart, 16-day detail, feels-like science
-  with physical causes, UV guidance, air quality (CAMS), 10-day calendar,
-  travel planner, history with CSV export.
-- **Alerts** — official NWS warnings (US) with polygons on the globe, plus
-  clearly-labelled forecast-derived advisories elsewhere.
-- **The Weather Garden** — a plot that grows from the *real* weather of the
-  current month at your location: frost, heat, storms and drought leave marks,
-  and the layout is deterministic so everyone in the same place sees the same
-  garden. Three robots keep the log.
-- **The Roast Machine** — 175,200 deterministic insults; ~35% of burns weave
-  in the actual sky over you.
-- **Assistant** — answers about your actual data; optional remote model
-  (bring your own https endpoint, key stored only with consent).
-- **PWA** — installable, offline shell, cached last-known weather.
-- **Privacy** — consent-gated storage, no cookies, no analytics, erase-all,
-  opt-in IP location, rounded coordinates, cached weather expires after 7
-  days, full in-app Privacy Notice and Terms of Service.
-- **Security** — strict Content-Security-Policy (meta + worker header), pinned
-  SHA-256 of the Blood WebAssembly engine, no third-party scripts or CDNs,
-  no-referrer and no-sniff headers, HSTS, frame denial, validated storage.
-- **Android app** — a Blood Native APK (no JavaScript, no WebView) with the
-  same Blood engine: live weather, 7 days, air quality, advisories, local
-  severe-alert notifications, encrypted last-place memory, share and city
-  search. Releases: <https://github.com/kayan4bit/Mini-weather/releases>
-- **Full i18n** — English and Spanish; French, German, Hindi cores.
-
-## Testing
-
-```sh
-cd blood && blood test          # 71 engine tests (almanac + real fixtures)
-cd .. && node --test tests/     # 68 site tests, including the wasm engine
-cd mobile && blood test         # 10 Android app tests (Blood Native)
-```
-
-Engine tests verify sunrise/sunset against USNO almanac values, the real
-52 KB Open-Meteo fixture, the real MET Norway, wttr.in and NWS payloads,
-garden determinism and roast combinatorics. App tests cover units, i18n
-placeholders, the provider fallback chain, static security/privacy/a11y
-checks, and the wasm bridge.
-
-See [AUDIT_REPORT.md](AUDIT_REPORT.md) for the audit passes and their findings.
+## Data
+All weather data comes from [Open-Meteo](https://open-meteo.com/) (CC-BY 4.0):
+forecast, air quality and geocoding. Approximate IP location, only on request,
+comes from ipwho.is. Forecast advisories are derived from the forecast and are
+not official weather warnings.
 
 ## Licence & credits
-
-Weather data by Open-Meteo, MET Norway, the US National Weather Service,
-RainViewer and BigDataCloud. Map data © OpenStreetMap contributors, tiles by
-CARTO. Globe rendering by self-hosted three.js. Typefaces: Inter and Space
-Grotesk (self-hosted subsets). The engine is written in Blood
-([blood-lang.org](https://blood-lang.org)).
+Engine and apps written in Blood ([blood-lang.org](https://blood-lang.org)).
+UI runtime and layout by Blood Native. Weather data by Open-Meteo.
