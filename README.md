@@ -1,4 +1,4 @@
-# BloodyWeather 5.0 — weather written in Blood
+# BloodyWeather 6.0 — weather written in Blood
 
 Live weather for the whole planet: current conditions, the next 24 hours, 7 days,
 air quality, forecast advisories and a 14-card weather lab. Every line of app
@@ -7,11 +7,12 @@ code on the website and on Android is **Blood**, built with **Blood Native**.
 - **Website**: <https://bloodyweather.freebuff.site> — a Blood Native web app
   (`app.wasm` + the Blood Native runtime). No JavaScript framework. No
   three.js. No service worker. No external fonts, images or scripts.
-- **Android**: Blood Native (Plasma) APK, arm64-v8a, version 5.0.0 build 6.
+- **Android**: Blood Native (Plasma) APK, arm64-v8a, version 6.0.0 build 7.
   Releases: <https://github.com/kayan4bit/Mini-weather/releases>
-- **Engine**: 36 `wx.*` Blood modules shared by both apps — forecast decoding,
-  advisories, comfort, UV, wind, pressure, pollen, laundry, stargazing, fishing,
-  garden, roast, and more.
+- **Engine**: 55 Blood files in `blood/src`. The Android app uses 37 `wx.*`
+  modules; the website uses 36 (unchanged). Forecast decoding, consensus
+  blending, advisories, comfort, UV, wind, pressure, pollen, laundry,
+  stargazing, fishing, garden, roast, and more.
 
 ## Why it is fast
 - One WebAssembly file and one small runtime file. Nothing else loads.
@@ -76,14 +77,30 @@ The site has five tabs, drawn by Blood Native from Blood state:
   (Dark dot matrix / Light paper), privacy details, erase all data, about.
 
 ## Android app (all Blood)
-`mobile/src/main.blood` (921 lines + 36 engine files) is a Blood Native app:
-welcome and error search, hero with UV/sun times and the new wet bulb, humidex
-and UV lab line, next hours, 7 days, advisories, local severe-alert
-notifications, encrypted saved place, share, forget. The latest APK is
-`mobile/build/BloodyWeather-5.0.0.apk` (SHA-256 in the `.sha256` file beside
-it). A GitHub Actions workflow `.github/workflows/release.yml` publishes the
-tag `v<version>` and the release with the APK and checksum whenever the app
-version changes.
+`mobile/src/main.blood` (1216 lines + 37 engine files) is a Blood Native app.
+New in 6.0.0:
+
+- **Two forecasts, one consensus.** The app asks Open-Meteo and MET Norway
+  (ECMWF + MEPS, no API key) at the same time. The `wx.blend` engine makes a
+  60/40 blend of the current reading, the hours and the daily high/low. The
+  more severe weather code wins. The screen shows the sources and the model
+  gap, for example `Consensus: Open-Meteo + MET Norway · model gap 0.4°`.
+- **Fallback.** If Open-Meteo fails, MET Norway gives the forecast alone. If
+  MET Norway fails or takes more than 12 seconds, Open-Meteo is used alone.
+- **Official US alerts.** For US positions the app asks the National Weather
+  Service (`api.weather.gov`, public domain, no key). The three most severe
+  alerts show in a separate **OFFICIAL ALERTS · US NWS** section. Severe
+  official alerts also notify when alerts are on.
+- **More air quality.** Beside the US AQI the app shows PM2.5, PM10 and the
+  European AQI.
+- The 5.0.0 work is included: wet bulb, humidex and UV lab line, encrypted
+  saved place and alert switch, city search on every screen, share forecast,
+  local severe alerts.
+
+The latest APK is `mobile/build/BloodyWeather-6.0.0.apk` (SHA-256 in the
+`.sha256` file beside it). A GitHub Actions workflow
+`.github/workflows/release.yml` publishes the tag `v<version>` and the release
+with the APK and checksum whenever the app version changes.
 
 ## Build and test
 ```sh
@@ -93,19 +110,29 @@ cd $HOME/blood-native
 node packages/blood-native/bin/blood-native.mjs test --project <repo>/web
 
 # Engine
-cd blood && blood test              # 71 engine tests
+cd blood && blood test              # 80 engine tests
 
-# Android app
+# Android app (13 tests)
 node packages/blood-native/bin/blood-native.mjs test --project <repo>/mobile
 ```
 See README-BLOOD.md for the detailed Blood build and test record.
 
 ## Data
-All weather data comes from [Open-Meteo](https://open-meteo.com/) (CC-BY 4.0):
-forecast, air quality and geocoding. Approximate IP location, only on request,
-comes from ipwho.is. Forecast advisories are derived from the forecast and are
-not official weather warnings.
+All data sources are key-free.
+
+- **Android app**: forecast from [Open-Meteo](https://open-meteo.com/) (CC-BY
+  4.0) and [MET Norway](https://api.met.no/) Locationforecast 2.0 (CC-BY 4.0 /
+  NLOD), blended 60/40. Air quality from Open-Meteo Air Quality (Copernicus
+  CAMS, CC-BY 4.0). Official US alerts from the
+  [US National Weather Service](https://www.weather.gov/) (public domain), for
+  US positions only. City search from Open-Meteo Geocoding.
+- **Website**: Open-Meteo for forecast, air quality and geocoding, as in 5.0.0.
+- Approximate IP location, only on request, comes from ipwho.is.
+- Forecast advisories are derived from the forecast and are not official
+  weather warnings. Outside the US there is no key-free official alert feed in
+  the app.
 
 ## Licence & credits
 Engine and apps written in Blood ([blood-lang.org](https://blood-lang.org)).
-UI runtime and layout by Blood Native. Weather data by Open-Meteo.
+UI runtime and layout by Blood Native. Weather data by Open-Meteo and MET
+Norway. US alerts by the US National Weather Service.

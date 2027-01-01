@@ -1,0 +1,224 @@
+namespace wx.blend
+
+// Multi-source consensus for BloodyWeather.
+// Open-Meteo is the base forecast (high-resolution local models where available).
+// MET Norway (ECMWF + MEPS, no API key) is the independent cross-check.
+// The consensus is a weighted mean of both forecasts. It blends a value only
+// when both providers have real data for the same step, so a missing value is
+// never invented and a broken provider never breaks the forecast.
+
+// MET Norway weight in the consensus (Open-Meteo keeps 1 - SECOND_WEIGHT).
+const SECOND_WEIGHT: f64 = 0.4
+
+fn mix(a: f64, b: f64) -> f64 { a * (1.0 - SECOND_WEIGHT) + b * SECOND_WEIGHT }
+
+// Severity class of a WMO code: the more severe code wins when models disagree.
+fn code_rank(c: u64) -> u64 {
+    if c == 95 || c == 96 || c == 99 { return 4 }
+    if c == 56 || c == 57 || c == 66 || c == 67 { return 3 }
+    if wx.wmo.is_snowy(c) || wx.wmo.is_wet(c) { return 2 }
+    if c == 45 || c == 48 { return 1 }
+    0
+}
+
+/// Pick the weather code to show when two models disagree.
+/// Thunder beats ice, ice beats rain and snow, rain and snow beat fog,
+/// and fog beats dry. Equal classes keep the base (Open-Meteo) code.
+pub fn pick_code(primary: u64, second: u64) -> u64 {
+    if code_rank(second) > code_rank(primary) { return second }
+    primary
+}
+
+fn is_empty_second(b: wx.providers.Bundle) -> bool {
+    b.current.time.len() == 0 || b.hourly.len() == 0
+}
+
+// Absolute UTC hour of a local "YYYY-MM-DDTHH:MM" clock reading at `off_sec`.
+fn hour_index(t: str, off_sec: i64) -> i64 {
+    let ms = wx.chrono.parse_iso_ms(t) - off_sec.to_f64() * 1000.0
+    (ms / 3600000.0).floor().to_i64()
+}
+
+fn find_hour(second: wx.providers.Bundle, t: str, off_sec: i64) -> i64 {
+    let want = hour_index(t, off_sec)
+    loop (i: u64 = 0) {
+        if i >= second.hourly.len() { break }
+        if second.hourly[i].valid && hour_index(second.hourly[i].time, second.utc_offset_seconds) == want {
+            return i.to_i64()
+        }
+        continue(i + 1)
+    }
+    -1
+}
+
+fn find_day(second: wx.providers.Bundle, date: str) -> i64 {
+    loop (i: u64 = 0) {
+        if i >= second.daily.len() { break }
+        if second.daily[i].valid && second.daily[i].date == date { return i.to_i64() }
+        continue(i + 1)
+    }
+    -1
+}
+
+/// Blend two forecasts. Returns `primary` unchanged when `second` is empty.
+pub fn consensus(primary: wx.providers.Bundle, second: wx.providers.Bundle) -> wx.providers.Bundle {
+    if is_empty_second(second) { return primary.clone() }
+    let c1 = primary.current
+    let c2 = second.current
+    let temp = mix(c1.temp, c2.temp)
+    let cur = wx.providers.Current {
+        time: c1.time.clone(),
+        temp: temp,
+        feels: wx.feels.round1(c1.feels + (temp - c1.temp)),
+        humidity: if c2.humidity > 0.0 { mix(c1.humidity, c2.humidity) } else { c1.humidity },
+        is_day: c1.is_day,
+        precip_mm: mix(c1.precip_mm, c2.precip_mm),
+        code: pick_code(c1.code, c2.code),
+        cloud: mix(c1.cloud, c2.cloud),
+        pressure: if c2.pressure > 0.0 { mix(c1.pressure, c2.pressure) } else { c1.pressure },
+        wind: mix(c1.wind, c2.wind),
+        wind_dir: c1.wind_dir,
+        gusts: c1.gusts,
+    }
+
+    let hourly: Vec<wx.providers.Hour> = Vec.with_capacity(primary.hourly.len())
+    loop (i: u64 = 0) {
+        if i >= primary.hourly.len() { break }
+        let h1 = primary.hourly[i].clone()
+        let h2i = find_hour(second, h1.time, primary.utc_offset_seconds)
+        if h1.valid && h2i >= 0 {
+            let h2 = second.hourly[h2i.to_u64()]
+            let t = mix(h1.temp, h2.temp)
+            hourly.push(wx.providers.Hour {
+                valid: true,
+                time: h1.time.clone(),
+                temp: t,
+                feels: wx.feels.round1(h1.feels + (t - h1.temp)),
+                humidity: if h2.humidity > 0.0 { mix(h1.humidity, h2.humidity) } else { h1.humidity },
+                precip_prob: h1.precip_prob,
+                precip_mm: mix(h1.precip_mm, h2.precip_mm),
+                code: pick_code(h1.code, h2.code),
+                cloud: mix(h1.cloud, h2.cloud),
+                visibility_km: h1.visibility_km,
+                wind: mix(h1.wind, h2.wind),
+                wind_dir: h1.wind_dir,
+                gusts: h1.gusts,
+                uv: h1.uv,
+                is_day: h1.is_day,
+                pressure: if h2.pressure > 0.0 { mix(h1.pressure, h2.pressure) } else { h1.pressure },
+            })
+        } else {
+            hourly.push(h1)
+        }
+        continue(i + 1)
+    }
+
+    let daily: Vec<wx.providers.Day> = Vec.with_capacity(primary.daily.len())
+    loop (j: u64 = 0) {
+        if j >= primary.daily.len() { break }
+        let d1 = primary.daily[j].clone()
+        let d2i = find_day(second, d1.date)
+        if d1.valid && d2i >= 0 {
+            let d2 = second.daily[d2i.to_u64()]
+            daily.push(wx.providers.Day {
+                valid: true,
+                date: d1.date.clone(),
+                code: pick_code(d1.code, d2.code),
+                max_temp: mix(d1.max_temp, d2.max_temp),
+                min_temp: mix(d1.min_temp, d2.min_temp),
+                feels_max: d1.feels_max,
+                feels_min: d1.feels_min,
+                sunrise: d1.sunrise.clone(),
+                sunset: d1.sunset.clone(),
+                daylight_sec: d1.daylight_sec,
+                uv_max: d1.uv_max,
+                precip_mm: mix(d1.precip_mm, d2.precip_mm),
+                precip_prob: d1.precip_prob,
+                wind_max: if d2.wind_max > 0.0 { mix(d1.wind_max, d2.wind_max) } else { d1.wind_max },
+                gusts_max: d1.gusts_max,
+            })
+        } else {
+            daily.push(d1)
+        }
+        continue(j + 1)
+    }
+
+    wx.providers.Bundle {
+        timezone: primary.timezone.clone(),
+        utc_offset_seconds: primary.utc_offset_seconds,
+        lat: primary.lat,
+        lon: primary.lon,
+        current: cur,
+        hourly: hourly,
+        daily: daily,
+    }
+}
+
+/// Current temperature gap between the two providers in °C.
+/// Returns -1 when only one forecast is present.
+pub fn model_gap(primary: wx.providers.Bundle, second: wx.providers.Bundle) -> f64 {
+    if is_empty_second(second) { return -1.0 }
+    let d = primary.current.temp - second.current.temp
+    wx.feels.round1(if d < 0.0 { -d } else { d })
+}
+
+/// A provider used alone (for example MET Norway when Open-Meteo is down):
+/// add feels-like from the shared feels engine and sun times from the shared
+/// astronomy engine where the provider leaves them empty.
+pub fn solo(b: wx.providers.Bundle) -> wx.providers.Bundle {
+    let c = b.current
+    let cur = wx.providers.Current {
+        time: c.time.clone(),
+        temp: c.temp,
+        feels: wx.feels.feels_like(c.temp, c.wind, c.humidity).feels,
+        humidity: c.humidity,
+        is_day: c.is_day,
+        precip_mm: c.precip_mm,
+        code: c.code,
+        cloud: c.cloud,
+        pressure: c.pressure,
+        wind: c.wind,
+        wind_dir: c.wind_dir,
+        gusts: c.gusts,
+    }
+    let daily: Vec<wx.providers.Day> = Vec.with_capacity(b.daily.len())
+    loop (j: u64 = 0) {
+        if j >= b.daily.len() { break }
+        let d = b.daily[j].clone()
+        if d.valid && (d.sunrise.len() == 0 || d.sunset.len() == 0) && d.date.len() == 10 {
+            let noon = wx.chrono.parse_iso_ms("${d.date}T12:00:00Z")
+            let t = wx.astro.sun_times(b.lat, b.lon, noon, b.utc_offset_seconds / 60)
+            let sr = if t.polar == 0 { "${d.date}T${wx.chrono.two(t.sunrise_min / 60)}:${wx.chrono.two(t.sunrise_min % 60)}" } else { "" }
+            let ss = if t.polar == 0 { "${d.date}T${wx.chrono.two(t.sunset_min / 60)}:${wx.chrono.two(t.sunset_min % 60)}" } else { "" }
+            daily.push(wx.providers.Day {
+                valid: d.valid,
+                date: d.date.clone(),
+                code: d.code,
+                max_temp: d.max_temp,
+                min_temp: d.min_temp,
+                feels_max: d.feels_max,
+                feels_min: d.feels_min,
+                sunrise: sr,
+                sunset: ss,
+                daylight_sec: wx.astro.daylight_minutes(t).to_f64() * 60.0,
+                uv_max: d.uv_max,
+                precip_mm: d.precip_mm,
+                precip_prob: d.precip_prob,
+                wind_max: d.wind_max,
+                gusts_max: d.gusts_max,
+            })
+        } else {
+            daily.push(d)
+        }
+        continue(j + 1)
+    }
+    wx.providers.Bundle {
+        timezone: b.timezone.clone(),
+        utc_offset_seconds: b.utc_offset_seconds,
+        lat: b.lat,
+        lon: b.lon,
+        current: cur,
+        hourly: b.hourly.clone(),
+        daily: daily,
+    }
+}

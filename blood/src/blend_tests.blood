@@ -1,0 +1,133 @@
+namespace wx.blend
+
+fn h(time: str, temp: f64, code: u64) -> wx.providers.Hour {
+    wx.providers.Hour {
+        valid: true, time: time.clone(), temp: temp, feels: temp, humidity: 80.0, precip_prob: 10,
+        precip_mm: 0.0, code: code, cloud: 80.0, visibility_km: 20.0, wind: 10.0, wind_dir: 200.0,
+        gusts: 20.0, uv: 1.0, is_day: true, pressure: 1010.0,
+    }
+}
+
+fn d(date: str, hi: f64, lo: f64, code: u64) -> wx.providers.Day {
+    wx.providers.Day {
+        valid: true, date: date.clone(), code: code, max_temp: hi, min_temp: lo, feels_max: hi, feels_min: lo,
+        sunrise: "", sunset: "", daylight_sec: 0.0, uv_max: 2.0, precip_mm: 0.0, precip_prob: 20,
+        wind_max: 20.0, gusts_max: 30.0,
+    }
+}
+
+fn bundle(off: i64, temp: f64, code: u64, hours: Vec<wx.providers.Hour>, days: Vec<wx.providers.Day>) -> wx.providers.Bundle {
+    wx.providers.Bundle {
+        timezone: "Europe/Amsterdam", utc_offset_seconds: off, lat: 52.37, lon: 4.9,
+        current: wx.providers.Current {
+            time: "2026-12-30T12:00", temp: temp, feels: temp - 2.0, humidity: 80.0, is_day: true,
+            precip_mm: 1.0, code: code, cloud: 90.0, pressure: 1010.0, wind: 20.0, wind_dir: 230.0, gusts: 40.0,
+        },
+        hourly: hours.clone(), daily: days.clone(),
+    }
+}
+
+fn primary() -> wx.providers.Bundle {
+    bundle(3600, 8.0, 3, [h("2026-12-30T12:00", 8.0, 3), h("2026-12-30T13:00", 9.0, 3), h("2026-12-30T14:00", 10.0, 3)], [d("2026-12-30", 10.0, 4.0, 3), d("2026-12-31", 11.0, 5.0, 3)])
+}
+
+// MET Norway: solar offset 0 here (4.9°E rounds to UTC), so its 11:00 label
+// is the same absolute hour as Open-Meteo's 12:00 at UTC+1.
+fn second() -> wx.providers.Bundle {
+    bundle(0, 3.0, 61, [h("2026-12-30T11:00", 3.0, 61), h("2026-12-30T12:00", 4.0, 61), h("2026-12-30T13:00", 6.0, 61)], [d("2026-12-30", 6.0, 2.0, 61)])
+}
+
+test "the more severe weather code wins" {
+    assert pick_code(3, 61) == 61
+    assert pick_code(61, 3) == 61
+    assert pick_code(3, 95) == 95
+    assert pick_code(95, 65) == 95
+    assert pick_code(45, 63) == 63
+    assert pick_code(0, 2) == 0
+}
+
+test "consensus blends current, hourly and daily values 60/40" {
+    let out = consensus(primary(), second())
+    // current: 0.6*8 + 0.4*3 = 6.0; feels keeps the 2-degree gap → 4.0
+    assert out.current.temp == 6.0
+    assert out.current.feels == 4.0
+    // MET says rain, Open-Meteo says overcast → rain wins
+    assert out.current.code == 61
+    // humidity, wind and pressure blend too
+    assert out.current.pressure == 1010.0
+    // hourly: matching UTC hours blend across the different clock offsets
+    assert out.hourly.len() == 3
+    assert out.hourly[0].temp == 6.0
+    assert out.hourly[1].temp == 7.0
+    assert out.hourly[2].temp == 8.4
+    assert out.hourly[1].code == 61
+    // hourly extras the second provider does not publish stay from the base
+    assert out.hourly[1].precip_prob == 10
+    assert out.hourly[1].uv == 1.0
+    // daily: matching date blends high/low; the unmatched day stays unchanged
+    assert out.daily.len() == 2
+    assert out.daily[0].max_temp == 8.4
+    assert out.daily[0].min_temp == 3.2
+    assert out.daily[1].max_temp == 11.0
+}
+
+test "model gap reports the current difference and is -1 alone" {
+    assert model_gap(primary(), second()) == 5.0
+    assert model_gap(primary(), wx.providers.Bundle {
+        timezone: "", utc_offset_seconds: 0, lat: 0.0, lon: 0.0,
+        current: wx.providers.Current {
+            time: "", temp: 0.0, feels: 0.0, humidity: 0.0, is_day: true, precip_mm: 0.0,
+            code: 0, cloud: 0.0, pressure: 0.0, wind: 0.0, wind_dir: 0.0, gusts: 0.0,
+        },
+        hourly: [], daily: [],
+    }) == -1.0
+}
+
+test "an empty second forecast leaves the base untouched" {
+    let empty = wx.providers.Bundle {
+        timezone: "", utc_offset_seconds: 0, lat: 0.0, lon: 0.0,
+        current: wx.providers.Current {
+            time: "", temp: 0.0, feels: 0.0, humidity: 0.0, is_day: true, precip_mm: 0.0,
+            code: 0, cloud: 0.0, pressure: 0.0, wind: 0.0, wind_dir: 0.0, gusts: 0.0,
+        },
+        hourly: [], daily: [],
+    }
+    let p = primary()
+    let out = consensus(p, empty)
+    assert out.current.temp == 8.0
+    assert out.hourly.len() == 3
+    assert out.daily.len() == 2
+}
+
+test "a solo forecast gains feels-like and sun times" {
+    let out = solo(second())
+    // 3 °C with 10 km/h wind → wind chill, so feels is below the air temperature
+    assert out.current.feels < out.current.temp
+    assert out.daily[0].sunrise.len() == 16
+    assert out.daily[0].sunset.len() == 16
+    assert out.daily[0].daylight_sec > 20000.0
+    assert out.hourly.len() == 3
+}
+
+test "a real MET Norway payload feeds the consensus and gains sun times" {
+    provide { std.sys.Host } {
+        let json = std.sys.Fs.read_text("fixtures/met-oslo.json")?
+        let m = wx.metno.normalize_met(json, 59.91, 10.75, 0.0)?
+        let b = solo(m.bundle)
+        assert b.current.temp > -50.0 && b.current.temp < 50.0
+        assert b.daily.len() >= 2
+        assert b.daily[0].sunrise.len() == 16
+        assert b.hourly.len() > 20
+    }
+}
+
+test "real US National Weather Service alerts decode" {
+    provide { std.sys.Host } {
+        let json = std.sys.Fs.read_text("fixtures/nws-alerts-real.json")?
+        let alerts = wx.nws.normalize_alerts(json)?
+        assert alerts.len() == 2
+        assert alerts[0].event.len() > 0
+        assert alerts[0].id.len() > 0
+        assert alerts[0].severity == "severe" || alerts[0].severity == "moderate" || alerts[0].severity == "minor" || alerts[0].severity == "extreme"
+    }
+}
