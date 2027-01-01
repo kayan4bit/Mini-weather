@@ -71,6 +71,42 @@ test "consensus blends current, hourly and daily values 60/40" {
     assert out.daily[1].max_temp == 11.0
 }
 
+test "weighted blend adds a third forecast with its own weight" {
+    let third = bundle(3600, 16.0, 95, [h("2026-12-30T12:00", 16.0, 95), h("2026-12-30T13:00", 17.0, 95)], [d("2026-12-30", 18.0, 8.0, 95)])
+    let out = weighted(primary(), third, 0.25)
+    // 0.75*8 + 0.25*16 = 10.0; thunder wins over overcast
+    assert out.current.temp == 10.0
+    assert out.current.code == 95
+    assert out.hourly[0].temp == 10.0
+    assert out.hourly[1].temp == 11.0
+    // the third source has only one day: the second base day stays untouched
+    assert out.daily.len() == 2
+    assert out.daily[0].max_temp == 12.0
+    assert out.daily[1].max_temp == 11.0
+}
+
+test "weighted blend accepts a current-only observation and keeps hours and days" {
+    let obs = bundle(0, 12.0, 61, [], [])
+    let out = weighted(primary(), obs, 0.2)
+    // 0.8*8 + 0.2*12 = 8.8
+    assert out.current.temp == 8.8
+    assert out.current.code == 61
+    assert out.hourly.len() == 3
+    assert out.daily.len() == 2
+    assert out.hourly[0].temp == 8.0
+}
+
+test "retime aligns local clock rows with the base offset" {
+    let local_zero = bundle(0, 10.0, 3, [h("2026-12-30T12:00", 10.0, 3)], [])
+    let aligned = retime(local_zero, 3600)
+    let out = weighted(primary(), aligned, 0.1)
+    // 0.9*8 + 0.1*10 = 8.2 for the 12:00 local hour
+    assert out.current.temp == 8.2
+    assert out.hourly[0].temp == 8.2
+    // an unmatched hour stays from the base
+    assert out.hourly[1].temp == 9.0
+}
+
 test "model gap reports the current difference and is -1 alone" {
     assert model_gap(primary(), second()) == 5.0
     assert model_gap(primary(), wx.providers.Bundle {

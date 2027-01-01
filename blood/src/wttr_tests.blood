@@ -1,41 +1,52 @@
 namespace wx.wttr
 
-test "wttr code map parity with the reference" {
+test "wttr code map covers the WWO table" {
     assert wttr_code("113") == 0
     assert wttr_code("116") == 2
     assert wttr_code("119") == 3
     assert wttr_code("122") == 3
     assert wttr_code("143") == 45
+    assert wttr_code("149") == 45
     assert wttr_code("248") == 45
-    assert wttr_code("260") == 45
-    assert wttr_code("263") == 51
-    assert wttr_code("266") == 51
-    assert wttr_code("281") == 56
-    assert wttr_code("284") == 66
+    assert wttr_code("260") == 48
+    assert wttr_code("176") == 61
+    assert wttr_code("263") == 61
+    assert wttr_code("266") == 61
+    assert wttr_code("293") == 61
     assert wttr_code("294") == 61
-    assert wttr_code("299") == 61
-    assert wttr_code("308") == 61
+    assert wttr_code("296") == 61
+    assert wttr_code("281") == 56
+    assert wttr_code("284") == 57
+    assert wttr_code("182") == 66
+    assert wttr_code("185") == 66
+    assert wttr_code("311") == 66
+    assert wttr_code("314") == 67
+    assert wttr_code("320") == 67
+    assert wttr_code("299") == 63
     assert wttr_code("302") == 63
-    assert wttr_code("305") == 63
-    assert wttr_code("311") == 63
-    assert wttr_code("314") == 65
-    assert wttr_code("317") == 71
-    assert wttr_code("320") == 71
+    assert wttr_code("305") == 65
+    assert wttr_code("308") == 65
+    assert wttr_code("179") == 71
+    assert wttr_code("317") == 66
     assert wttr_code("323") == 71
-    assert wttr_code("326") == 73
+    assert wttr_code("326") == 71
+    assert wttr_code("227") == 73
     assert wttr_code("329") == 73
-    assert wttr_code("332") == 75
+    assert wttr_code("332") == 73
+    assert wttr_code("230") == 75
     assert wttr_code("335") == 75
     assert wttr_code("338") == 75
-    assert wttr_code("350") == 71
-    assert wttr_code("353") == 71
-    assert wttr_code("356") == 80
+    assert wttr_code("350") == 66
+    assert wttr_code("353") == 80
+    assert wttr_code("356") == 82
     assert wttr_code("359") == 82
-    assert wttr_code("362") == 81
-    assert wttr_code("365") == 81
-    assert wttr_code("371") == 85
-    assert wttr_code("374") == 71
-    assert wttr_code("377") == 71
+    assert wttr_code("362") == 66
+    assert wttr_code("365") == 67
+    assert wttr_code("368") == 86
+    assert wttr_code("371") == 86
+    assert wttr_code("374") == 66
+    assert wttr_code("377") == 67
+    assert wttr_code("200") == 95
     assert wttr_code("386") == 95
     assert wttr_code("389") == 95
     assert wttr_code("392") == 95

@@ -2,15 +2,17 @@ namespace wx.blend
 
 // Multi-source consensus for BloodyWeather.
 // Open-Meteo is the base forecast (high-resolution local models where available).
-// MET Norway (ECMWF + MEPS, no API key) is the independent cross-check.
-// The consensus is a weighted mean of both forecasts. It blends a value only
-// when both providers have real data for the same step, so a missing value is
-// never invented and a broken provider never breaks the forecast.
+// MET Norway (ECMWF + MEPS, no API key) is the main independent cross-check.
+// wttr.in (WorldWeatherOnline, no key) adds a third global forecast, and
+// Bright Sky (DWD, Germany) adds a local station observation for current
+// conditions. A weighted mean blends shared fields only when the extra source
+// has real data for that step, so a missing value is never invented and a
+// broken source never breaks the forecast.
 
-// MET Norway weight in the consensus (Open-Meteo keeps 1 - SECOND_WEIGHT).
+// MET Norway weight in the two-source consensus (Open-Meteo keeps 1 - weight).
 const SECOND_WEIGHT: f64 = 0.4
 
-fn mix(a: f64, b: f64) -> f64 { a * (1.0 - SECOND_WEIGHT) + b * SECOND_WEIGHT }
+fn mixw(a: f64, b: f64, w: f64) -> f64 { a * (1.0 - w) + b * w }
 
 // Severity class of a WMO code: the more severe code wins when models disagree.
 fn code_rank(c: u64) -> u64 {
@@ -23,20 +25,24 @@ fn code_rank(c: u64) -> u64 {
 
 /// Pick the weather code to show when two models disagree.
 /// Thunder beats ice, ice beats rain and snow, rain and snow beat fog,
-/// and fog beats dry. Equal classes keep the base (Open-Meteo) code.
+/// and fog beats dry. Equal classes keep the base code.
 pub fn pick_code(primary: u64, second: u64) -> u64 {
     if code_rank(second) > code_rank(primary) { return second }
     primary
 }
 
 fn is_empty_second(b: wx.providers.Bundle) -> bool {
-    b.current.time.len() == 0 || b.hourly.len() == 0
+    b.current.time.len() == 0
 }
 
 // Absolute UTC hour of a local "YYYY-MM-DDTHH:MM" clock reading at `off_sec`.
 fn hour_index(t: str, off_sec: i64) -> i64 {
     let ms = wx.chrono.parse_iso_ms(t) - off_sec.to_f64() * 1000.0
     (ms / 3600000.0).floor().to_i64()
+}
+
+fn local_key(t: str) -> str {
+    if t.len() >= 13 { t[0..13].clone() } else { t.clone() }
 }
 
 fn find_hour(second: wx.providers.Bundle, t: str, off_sec: i64) -> i64 {
@@ -47,6 +53,18 @@ fn find_hour(second: wx.providers.Bundle, t: str, off_sec: i64) -> i64 {
             return i.to_i64()
         }
         continue(i + 1)
+    }
+    // Fallback for providers whose clock label is local but whose UTC offset
+    // is unknown (wttr.in sends no offset): match the same local clock hour.
+    let key = local_key(t)
+    if key.len() == 13 {
+        loop (i: u64 = 0) {
+            if i >= second.hourly.len() { break }
+            if second.hourly[i].valid && local_key(second.hourly[i].time) == key {
+                return i.to_i64()
+            }
+            continue(i + 1)
+        }
     }
     -1
 }
@@ -60,23 +78,27 @@ fn find_day(second: wx.providers.Bundle, date: str) -> i64 {
     -1
 }
 
-/// Blend two forecasts. Returns `primary` unchanged when `second` is empty.
-pub fn consensus(primary: wx.providers.Bundle, second: wx.providers.Bundle) -> wx.providers.Bundle {
-    if is_empty_second(second) { return primary.clone() }
+/// Blend `second` into `primary` with an explicit weight for `second` (0..1).
+/// Returns `primary` unchanged when `second` has no current reading.
+/// `second` may be current-only (no hours or days): the hours and days of
+/// `primary` are then kept as they are.
+pub fn weighted(primary: wx.providers.Bundle, second: wx.providers.Bundle, w: f64) -> wx.providers.Bundle {
+    let weight = if w < 0.0 { 0.0 } else { if w > 1.0 { 1.0 } else { w } }
+    if is_empty_second(second) || weight <= 0.0 { return primary.clone() }
     let c1 = primary.current
     let c2 = second.current
-    let temp = mix(c1.temp, c2.temp)
+    let temp = mixw(c1.temp, c2.temp, weight)
     let cur = wx.providers.Current {
         time: c1.time.clone(),
         temp: temp,
         feels: wx.feels.round1(c1.feels + (temp - c1.temp)),
-        humidity: if c2.humidity > 0.0 { mix(c1.humidity, c2.humidity) } else { c1.humidity },
+        humidity: if c2.humidity > 0.0 { mixw(c1.humidity, c2.humidity, weight) } else { c1.humidity },
         is_day: c1.is_day,
-        precip_mm: mix(c1.precip_mm, c2.precip_mm),
+        precip_mm: mixw(c1.precip_mm, c2.precip_mm, weight),
         code: pick_code(c1.code, c2.code),
-        cloud: mix(c1.cloud, c2.cloud),
-        pressure: if c2.pressure > 0.0 { mix(c1.pressure, c2.pressure) } else { c1.pressure },
-        wind: mix(c1.wind, c2.wind),
+        cloud: mixw(c1.cloud, c2.cloud, weight),
+        pressure: if c2.pressure > 0.0 { mixw(c1.pressure, c2.pressure, weight) } else { c1.pressure },
+        wind: mixw(c1.wind, c2.wind, weight),
         wind_dir: c1.wind_dir,
         gusts: c1.gusts,
     }
@@ -88,24 +110,24 @@ pub fn consensus(primary: wx.providers.Bundle, second: wx.providers.Bundle) -> w
         let h2i = find_hour(second, h1.time, primary.utc_offset_seconds)
         if h1.valid && h2i >= 0 {
             let h2 = second.hourly[h2i.to_u64()]
-            let t = mix(h1.temp, h2.temp)
+            let t = mixw(h1.temp, h2.temp, weight)
             hourly.push(wx.providers.Hour {
                 valid: true,
                 time: h1.time.clone(),
                 temp: t,
                 feels: wx.feels.round1(h1.feels + (t - h1.temp)),
-                humidity: if h2.humidity > 0.0 { mix(h1.humidity, h2.humidity) } else { h1.humidity },
+                humidity: if h2.humidity > 0.0 { mixw(h1.humidity, h2.humidity, weight) } else { h1.humidity },
                 precip_prob: h1.precip_prob,
-                precip_mm: mix(h1.precip_mm, h2.precip_mm),
+                precip_mm: mixw(h1.precip_mm, h2.precip_mm, weight),
                 code: pick_code(h1.code, h2.code),
-                cloud: mix(h1.cloud, h2.cloud),
+                cloud: mixw(h1.cloud, h2.cloud, weight),
                 visibility_km: h1.visibility_km,
-                wind: mix(h1.wind, h2.wind),
+                wind: mixw(h1.wind, h2.wind, weight),
                 wind_dir: h1.wind_dir,
                 gusts: h1.gusts,
                 uv: h1.uv,
                 is_day: h1.is_day,
-                pressure: if h2.pressure > 0.0 { mix(h1.pressure, h2.pressure) } else { h1.pressure },
+                pressure: if h2.pressure > 0.0 { mixw(h1.pressure, h2.pressure, weight) } else { h1.pressure },
             })
         } else {
             hourly.push(h1)
@@ -124,17 +146,17 @@ pub fn consensus(primary: wx.providers.Bundle, second: wx.providers.Bundle) -> w
                 valid: true,
                 date: d1.date.clone(),
                 code: pick_code(d1.code, d2.code),
-                max_temp: mix(d1.max_temp, d2.max_temp),
-                min_temp: mix(d1.min_temp, d2.min_temp),
+                max_temp: mixw(d1.max_temp, d2.max_temp, weight),
+                min_temp: mixw(d1.min_temp, d2.min_temp, weight),
                 feels_max: d1.feels_max,
                 feels_min: d1.feels_min,
                 sunrise: d1.sunrise.clone(),
                 sunset: d1.sunset.clone(),
                 daylight_sec: d1.daylight_sec,
                 uv_max: d1.uv_max,
-                precip_mm: mix(d1.precip_mm, d2.precip_mm),
+                precip_mm: mixw(d1.precip_mm, d2.precip_mm, weight),
                 precip_prob: d1.precip_prob,
-                wind_max: if d2.wind_max > 0.0 { mix(d1.wind_max, d2.wind_max) } else { d1.wind_max },
+                wind_max: if d2.wind_max > 0.0 { mixw(d1.wind_max, d2.wind_max, weight) } else { d1.wind_max },
                 gusts_max: d1.gusts_max,
             })
         } else {
@@ -154,7 +176,41 @@ pub fn consensus(primary: wx.providers.Bundle, second: wx.providers.Bundle) -> w
     }
 }
 
-/// Current temperature gap between the two providers in °C.
+/// Blend two forecasts 60/40 (Open-Meteo base, MET Norway cross-check).
+/// Returns `primary` unchanged when `second` is empty.
+pub fn consensus(primary: wx.providers.Bundle, second: wx.providers.Bundle) -> wx.providers.Bundle {
+    weighted(primary, second, SECOND_WEIGHT)
+}
+
+/// Re-label a bundle whose clock times are already local with the local UTC
+/// offset of the base forecast, so hourly rows match by absolute UTC hour.
+pub fn retime(b: wx.providers.Bundle, off_sec: i64) -> wx.providers.Bundle {
+    let c = b.current
+    wx.providers.Bundle {
+        timezone: b.timezone.clone(),
+        utc_offset_seconds: off_sec,
+        lat: b.lat,
+        lon: b.lon,
+        current: wx.providers.Current {
+            time: c.time.clone(),
+            temp: c.temp,
+            feels: c.feels,
+            humidity: c.humidity,
+            is_day: c.is_day,
+            precip_mm: c.precip_mm,
+            code: c.code,
+            cloud: c.cloud,
+            pressure: c.pressure,
+            wind: c.wind,
+            wind_dir: c.wind_dir,
+            gusts: c.gusts,
+        },
+        hourly: b.hourly.clone(),
+        daily: b.daily.clone(),
+    }
+}
+
+/// Current temperature gap between two providers in °C.
 /// Returns -1 when only one forecast is present.
 pub fn model_gap(primary: wx.providers.Bundle, second: wx.providers.Bundle) -> f64 {
     if is_empty_second(second) { return -1.0 }

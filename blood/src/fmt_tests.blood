@@ -5,6 +5,11 @@ test "fixed formats 0 to 3 decimals" {
     assert fixed(52.52, 1) == "52.5"
     assert fixed(52.52, 2) == "52.52"
     assert fixed(52.52, 3) == "52.520"
+    assert fixed(52.52, 4) == "52.5200"
+    assert fixed(-74.006, 4) == "-74.0060"
+    assert fixed(40.7128, 4) == "40.7128"
+    assert fixed(4.9, 4) == "4.9000"
+    assert fixed(-0.0001, 4) == "-0.0001"
 }
 
 test "fixed pads leading zeros and keeps the sign" {

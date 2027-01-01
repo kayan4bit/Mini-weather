@@ -2,13 +2,16 @@ namespace app
 
 // BloodyWeather for Android — written in Blood with Blood Native (Plasma).
 // No JavaScript, no React Native, no WebView: Blood reads the GPS, fetches
-// two independent forecasts (Open-Meteo and MET Norway), blends them with the
-// shared wx.blend engine, adds official US National Weather Service alerts,
-// and schedules local notifications for severe advisories.
+// independent forecasts (Open-Meteo, MET Norway and wttr.in, plus Bright Sky
+// from the German DWD inside Germany), blends them with the shared wx.blend
+// engine, adds official US National Weather Service alerts, and schedules
+// local notifications for severe advisories. The last forecast is cached in
+// encrypted storage so it shows at once while the network refreshes.
 //
 // Privacy: the last place and the alert switch are kept on the device only,
 // encrypted with AES-GCM through the Android Keystore (secure storage).
-// Coordinates go only to Open-Meteo, MET Norway and (in the US) api.weather.gov.
+// Coordinates go only to Open-Meteo, MET Norway, wttr.in, Bright Sky (in
+// Germany) and (in the US) api.weather.gov.
 
 @derive(Eq, std.Json)
 pub struct DayRow { pub d: str = "", pub code: u64 = 0, pub hi: i64 = 0, pub lo: i64 = 0, pub pp: i64 = 0, pub sr: str = "", pub ss: str = "", pub uv: i64 = 0 }
@@ -57,6 +60,13 @@ pub struct State {
     met_done: bool = false
     met_ok: bool = false
     met_body: str = ""
+    quick_done: bool = false
+    wr_done: bool = false
+    wr_ok: bool = false
+    wr_body: str = ""
+    bs_done: bool = false
+    bs_ok: bool = false
+    bs_body: str = ""
     sources: str = ""
     spread_c: f64 = -1.0
     official: Vec<AlertRow> = []
@@ -70,7 +80,25 @@ pub struct State {
 pub struct PlaceRow { pub label: str = "", pub lat: f64 = 0.0, pub lon: f64 = 0.0 }
 
 @derive(std.Json)
-struct SavedState { label: str = "", lat: f64 = 0.0, lon: f64 = 0.0, alerts: bool = false }
+struct SavedState {
+    label: str = ""
+    lat: f64 = 0.0
+    lon: f64 = 0.0
+    alerts: bool = false
+    temp: i64 = 0
+    feels: i64 = 0
+    code: u64 = 0
+    is_day: bool = true
+    wind: i64 = 0
+    humidity: i64 = 0
+    precip: f64 = 0.0
+    updated: str = ""
+    today: str = ""
+    sources: str = ""
+    spread_c: f64 = -1.0
+    hours: Vec<HourRow> = []
+    days: Vec<DayRow> = []
+}
 
 @derive(Eq)
 pub enum Msg {
@@ -91,7 +119,10 @@ pub enum Msg {
     Forget
     Share
     Met(bool, str)
+    Wttr(bool, str)
+    Bright(bool, str)
     Official(bool, str)
+    QuickDone
     WaitDone
 }
 
@@ -115,7 +146,7 @@ const ROSE: native.Color = native.rgb(0xFF3B30)
 const TEXT: native.Color = native.rgb(0xF5F5F2)
 const DIM: native.Color = native.rgb(0x8A8A86)
 const AMBER: native.Color = native.rgb(0xFFB000)
-const UA: str = "BloodyWeather/6.0.0 (https://github.com/kayan4bit/Mini-weather)"
+const UA: str = "BloodyWeather/7.0.0 (https://github.com/kayan4bit/Mini-weather)"
 
 const BTN: native.Style = native.Style { padding_y: 16.0, radius: 2.0, background: BLOOD, color: native.WHITE, font_size: 17.0, weight: .Semibold, press_scale: 0.97 }
 const BTN2: native.Style = native.Style { padding_y: 14.0, padding_x: 16.0, radius: 2.0, background: CARD2, color: TEXT, font_size: 15.0, weight: .Semibold, press_scale: 0.97 }
@@ -175,6 +206,14 @@ fn nws_url(lat: f64, lon: f64) -> str {
     "https://api.weather.gov/alerts/active?point=${wx.fmt.fixed(lat, 4)},${wx.fmt.fixed(lon, 4)}"
 }
 
+fn wttr_url(lat: f64, lon: f64) -> str {
+    "https://wttr.in/${wx.fmt.fixed(lat, 4)},${wx.fmt.fixed(lon, 4)}?format=j1"
+}
+
+fn bs_url(lat: f64, lon: f64) -> str {
+    "https://api.brightsky.dev/current_weather?lat=${wx.fmt.fixed(lat, 4)}&lon=${wx.fmt.fixed(lon, 4)}"
+}
+
 fn good_coords(lat: f64, lon: f64) -> bool {
     lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0 && !(lat == 0.0 && lon == 0.0)
 }
@@ -200,6 +239,18 @@ fn parse_met(text: str, lat: f64, lon: f64) -> Option<wx.providers.Bundle> {
     let m = wx.metno.normalize_met(text, lat, lon, 0.0) catch { _ => { return .None } }
     if m.bundle.hourly.len() == 0 || m.bundle.daily.len() == 0 { return .None }
     .Some(wx.blend.solo(m.bundle))
+}
+
+fn parse_wttr(text: str, lat: f64, lon: f64) -> Option<wx.providers.Bundle> {
+    let w = wx.wttr.normalize_wttr(text, lat, lon) catch { _ => { return .None } }
+    if w.current.time.len() == 0 || w.hourly.len() == 0 || w.daily.len() == 0 { return .None }
+    .Some(w)
+}
+
+fn parse_bright(text: str, lat: f64, lon: f64) -> Option<wx.providers.Bundle> {
+    let b = wx.brightsky.normalize_current(text, lat, lon) catch { _ => { return .None } }
+    if b.current.time.len() == 0 { return .None }
+    .Some(b)
 }
 
 // Official alerts from api.weather.gov: keep the three most severe, in order.
@@ -243,10 +294,33 @@ fn reset_fetch(mut s: State) {
     s.met_done = false
     s.met_ok = false
     s.met_body = ""
+    s.quick_done = false
+    s.wr_done = false
+    s.wr_ok = false
+    s.wr_body = ""
+    s.bs_done = false
+    s.bs_ok = false
+    s.bs_body = ""
     s.sources = ""
     s.spread_c = -1.0
     s.official = []
     s.nws_tried = false
+}
+
+// Drop the forecast of the old place when the user picks a new place. This
+// also keeps the encrypted cache tied to the coordinates it belongs to.
+fn clear_forecast(mut s: State) {
+    s.temp = 0
+    s.feels = 0
+    s.code = 0
+    s.wind = 0
+    s.humidity = 0
+    s.precip = 0.0
+    s.updated = ""
+    s.today = ""
+    s.days = []
+    s.hours = []
+    s.alerts = []
 }
 
 fn reset_air(mut s: State) {
@@ -303,10 +377,29 @@ fn day_name(d: str, today: str) -> str {
     d.clone()
 }
 
-// Save the place + alert switch, encrypted on this device (Android Keystore).
+// Save the place, alert switch and the last forecast, encrypted on this device
+// (Android Keystore). The cached forecast makes the next open instant.
 fn save_state(s: State, mut cmds: native.Cmds<Msg>) {
-    let alerts_js = if s.alerts_on { "true" } else { "false" }
-    let js = "{\"label\":${native.quoted(s.place)},\"lat\":${wx.fmt.fixed(s.lat, 3)},\"lon\":${wx.fmt.fixed(s.lon, 3)},\"alerts\":${alerts_js}}"
+    let saved = SavedState {
+        label: s.place.clone(),
+        lat: (s.lat * 1000.0).round() / 1000.0,
+        lon: (s.lon * 1000.0).round() / 1000.0,
+        alerts: s.alerts_on,
+        temp: s.temp,
+        feels: s.feels,
+        code: s.code,
+        is_day: s.is_day,
+        wind: s.wind,
+        humidity: s.humidity,
+        precip: s.precip,
+        updated: s.updated.clone(),
+        today: s.today.clone(),
+        sources: s.sources.clone(),
+        spread_c: s.spread_c,
+        hours: s.hours.clone(),
+        days: s.days.clone(),
+    }
+    let js = std.json.encode(saved)
     cmds.call("secure", "set", "[${native.quoted("state")},${native.quoted(js)}]")
 }
 
@@ -320,32 +413,41 @@ fn share_text(s: State) -> str {
 
 // ————————— forecast completion —————————
 
-fn finish_forecast(mut s: State, mut cmds: native.Cmds<Msg>) {
-    if !s.om_done || !s.met_done { return }
-    let om: Option<wx.providers.Bundle> = if s.om_ok { parse_bundle(s.om_body) } else { .None }
-    let met: Option<wx.providers.Bundle> = if s.met_ok { parse_met(s.met_body, s.lat, s.lon) } else { .None }
+// Blend what is available. The first display needs one core source on screen:
+// it is built when Open-Meteo and MET Norway are both done, or at the quick
+// 2.5 s mark when one of them has arrived. Extra sources (wttr.in, Bright Sky)
+// are added when they arrive, without blocking the first display.
+fn build_forecast(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.stage != "fetching" && s.stage != "ready" { return }
+    // A quick display needs one successful core source, or both answers
+    // (including two failures). A failed source with the other still pending
+    // must not end the wait early.
+    let quick_ok = s.quick_done && ((s.om_done && s.om_ok) || (s.met_done && s.met_ok))
+    let core_ready = (s.om_done && s.met_done) || quick_ok
+    if !core_ready { return }
+    let om: Option<wx.providers.Bundle> = if s.om_done && s.om_ok { parse_bundle(s.om_body) } else { .None }
+    let met: Option<wx.providers.Bundle> = if s.met_done && s.met_ok { parse_met(s.met_body, s.lat, s.lon) } else { .None }
+    let wr: Option<wx.providers.Bundle> = if s.wr_done && s.wr_ok { parse_wttr(s.wr_body, s.lat, s.lon) } else { .None }
+    let bs: Option<wx.providers.Bundle> = if s.bs_done && s.bs_ok { parse_bright(s.bs_body, s.lat, s.lon) } else { .None }
     match om {
         .Some(b1) => {
+            let src = "Open-Meteo".clone()
+            let spread: f64 = -1.0
+            let base = b1.clone()
             match met {
                 .Some(b2) => {
-                    s.spread_c = wx.blend.model_gap(b1, b2)
-                    s.sources = "Open-Meteo + MET Norway".clone()
-                    let merged = wx.blend.consensus(b1, b2)
-                    apply_bundle(mut s, merged, mut cmds)
+                    src = "Open-Meteo + MET Norway".clone()
+                    spread = wx.blend.model_gap(b1, b2)
+                    base = wx.blend.consensus(b1, b2)
                 }
-                .None => {
-                    s.spread_c = -1.0
-                    s.sources = "Open-Meteo".clone()
-                    apply_bundle(mut s, b1, mut cmds)
-                }
+                .None => ()
             }
+            finish_sources(mut s, base, src, spread, wr, bs, mut cmds)
         }
         .None => {
             match met {
                 .Some(b2) => {
-                    s.spread_c = -1.0
-                    s.sources = "MET Norway".clone()
-                    apply_bundle(mut s, b2, mut cmds)
+                    finish_sources(mut s, b2, "MET Norway".clone(), -1.0, wr, bs, mut cmds)
                 }
                 .None => {
                     s.sources = ""
@@ -363,7 +465,40 @@ fn finish_forecast(mut s: State, mut cmds: native.Cmds<Msg>) {
     }
 }
 
+fn finish_sources(mut s: State, base_in: wx.providers.Bundle, src_in: str, spread_in: f64, wr: Option<wx.providers.Bundle>, bs: Option<wx.providers.Bundle>, mut cmds: native.Cmds<Msg>) {
+    let base = base_in.clone()
+    let src = src_in.clone()
+    let spread = spread_in
+    // wttr.in: global third forecast, 10% weight. Its times are local with no
+    // offset, so retime them to the base offset before matching hours.
+    match wr {
+        .Some(w) => {
+            let aligned = wx.blend.retime(w, base.utc_offset_seconds)
+            let g = wx.blend.model_gap(base, aligned)
+            if g > spread { spread = g }
+            base = wx.blend.weighted(base, aligned, 0.10)
+            src = "${src} + wttr.in"
+        }
+        .None => ()
+    }
+    // Bright Sky (DWD): a station observation for current conditions inside
+    // Germany, 15% weight. It has no hours or days, so those stay unchanged.
+    match bs {
+        .Some(b) => {
+            let g = wx.blend.model_gap(base, b)
+            if g > spread { spread = g }
+            base = wx.blend.weighted(base, b, 0.15)
+            src = "${src} + Bright Sky (DWD)"
+        }
+        .None => ()
+    }
+    s.sources = src.clone()
+    s.spread_c = spread
+    apply_bundle(mut s, base, mut cmds)
+}
+
 fn apply_bundle(mut s: State, b: wx.providers.Bundle, mut cmds: native.Cmds<Msg>) {
+    let was_ready = s.stage == "ready"
     let cur = b.current
     s.temp = cur.temp.round().to_i64()
     s.feels = cur.feels.round().to_i64()
@@ -448,13 +583,16 @@ fn apply_bundle(mut s: State, b: wx.providers.Bundle, mut cmds: native.Cmds<Msg>
     }
     s.stage = "ready"
     s.error = ""
-    if s.notice.len() == 0 {
+    if s.notice.contains("Could not refresh") { s.notice = "" }
+    if !was_ready && s.notice.len() == 0 {
         if s.alerts.len() > 0 && s.alerts[0].severe {
             cmds.haptic(.Warning)
         } else {
             cmds.haptic(.Success)
         }
     }
+    // Cache the fresh forecast in encrypted storage for an instant next open.
+    save_state(s, mut cmds)
 }
 
 // ————————— update: the whole state machine —————————
@@ -491,6 +629,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                     s.lat = fix.latitude
                     s.lon = fix.longitude
                     s.place = "Your location (${wx.fmt.fixed(s.lat, 2)}, ${wx.fmt.fixed(s.lon, 2)})"
+                    clear_forecast(mut s)
                     reset_air(mut s)
                     reset_fetch(mut s)
                     s.stage = "fetching"
@@ -512,19 +651,40 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             s.om_done = true
             s.om_ok = ok
             s.om_body = body
-            finish_forecast(mut s, mut cmds)
+            build_forecast(mut s, mut cmds)
         }
         .Met(ok, body) => {
             s.met_done = true
             s.met_ok = ok
             s.met_body = body
-            finish_forecast(mut s, mut cmds)
+            build_forecast(mut s, mut cmds)
+        }
+        .Wttr(ok, body) => {
+            s.wr_done = true
+            s.wr_ok = ok
+            s.wr_body = body
+            if ok { build_forecast(mut s, mut cmds) }
+        }
+        .Bright(ok, body) => {
+            s.bs_done = true
+            s.bs_ok = ok
+            s.bs_body = body
+            if ok { build_forecast(mut s, mut cmds) }
+        }
+        .QuickDone => {
+            if s.stage == "fetching" {
+                s.quick_done = true
+                build_forecast(mut s, mut cmds)
+            }
         }
         .WaitDone => {
             if s.stage == "fetching" {
+                s.quick_done = true
                 if !s.met_done { s.met_done = true; s.met_ok = false }
                 if !s.om_done { s.om_done = true; s.om_ok = false }
-                finish_forecast(mut s, mut cmds)
+                if !s.wr_done { s.wr_done = true; s.wr_ok = false; s.wr_body = "" }
+                if !s.bs_done { s.bs_done = true; s.bs_ok = false; s.bs_body = "" }
+                build_forecast(mut s, mut cmds)
             }
         }
         .EnableAlerts => {
@@ -576,6 +736,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                 s.lat = p.lat
                 s.lon = p.lon
                 s.place = p.label.clone()
+                clear_forecast(mut s)
                 reset_air(mut s)
                 reset_fetch(mut s)
                 s.results = []
@@ -681,11 +842,28 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                     s.place = sv.label.clone()
                     s.lat = sv.lat
                     s.lon = sv.lon
+                    reset_air(mut s)
+                    reset_fetch(mut s)
+                    // Show the last cached forecast at once; the network refresh
+                    // starts in the same draw and replaces it when it arrives.
+                    if sv.days.len() > 0 && sv.days.len() <= 7 && sv.hours.len() <= 24 {
+                        s.temp = sv.temp
+                        s.feels = sv.feels
+                        s.code = sv.code
+                        s.is_day = sv.is_day
+                        s.wind = sv.wind
+                        s.humidity = sv.humidity
+                        s.precip = sv.precip
+                        s.updated = sv.updated.clone()
+                        s.today = sv.today.clone()
+                        s.sources = sv.sources.clone()
+                        s.spread_c = sv.spread_c
+                        s.hours = sv.hours.clone()
+                        s.days = sv.days.clone()
+                    }
                     s.stage = "fetching"
                     s.error = ""
                     s.notice = ""
-                    reset_air(mut s)
-                    reset_fetch(mut s)
                 }
             }
         }
@@ -783,7 +961,7 @@ fn draw_welcome(s: State, mut v: native.View<Msg>) {
         v.button("locate", "Use my location", .Locate, BTN)
         v.col("privacy", native.Style { background: CARD, radius: 2.0, padding: 16.0, gap: 6.0, border_width: 1.0, border_color: LINE }) { v =>
             v.text("p1", "Private by default", native.Style { font_size: 15.0, weight: .Semibold, color: TEXT })
-            v.text("p2", "No account. No cookies. No analytics. Your coordinates go to Open-Meteo and MET Norway for the forecast, and to the US weather service (NWS) for official alerts in the US.", native.Style { font_size: 14.0, color: DIM })
+            v.text("p2", "No account. No cookies. No analytics. Your coordinates go to Open-Meteo, MET Norway and wttr.in for the forecast, to Bright Sky (DWD) in Germany, and to the US weather service (NWS) for official alerts in the US.", native.Style { font_size: 14.0, color: DIM })
             v.text("p3", "Your last place is saved encrypted on this device (Android Keystore). Alerts are optional local notifications.", native.Style { font_size: 14.0, color: DIM })
         }
         if !s.tried_restore {
@@ -797,7 +975,7 @@ fn draw_loading(s: State, mut v: native.View<Msg>) {
     v.col("loading", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 16.0, padding: 24.0 }) { v =>
         v.spinner("spin", ROSE)
         v.text("label", label, native.Style { font_size: 17.0, color: TEXT })
-        v.text("note", "Open-Meteo + MET Norway · key-free", native.Style { font_size: 13.0, color: DIM })
+        v.text("note", "Open-Meteo + MET Norway + wttr.in · key-free", native.Style { font_size: 13.0, color: DIM })
         if s.place != "Your location" {
             v.text("where", s.place, native.Style { font_size: 13.0, color: ROSE })
         }
@@ -862,7 +1040,7 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
                 if s.stage == "fetching" {
                     v.row("refreshing", native.Style { gap: 8.0, align: .Center, padding_top: 4.0 }) { v =>
                         v.spinner("spin", ROSE)
-                        v.text("rt", "Refreshing…", native.Style { font_size: 13.0, color: DIM })
+                        v.text("rt", "Updating forecast…", native.Style { font_size: 13.0, color: DIM })
                     }
                 }
             }
@@ -949,7 +1127,7 @@ fn draw_weather(s: State, mut v: native.View<Msg>) {
                 }
             }
 
-            v.text("foot", "No account · No cookies · No tracking · Data: Open-Meteo + MET Norway; US alerts: NWS. Saved place is encrypted with the Android Keystore. Engine: Blood → machine code.", native.Style { font_size: 12.0, color: DIM, text_align: .Center, padding_top: 6.0 })
+            v.text("foot", "No account · No cookies · No tracking · Data: Open-Meteo, MET Norway, wttr.in; Germany: Bright Sky (DWD); US alerts: NWS. Saved place is encrypted with the Android Keystore. Engine: Blood → machine code.", native.Style { font_size: 12.0, color: DIM, text_align: .Center, padding_top: 6.0 })
         }
     }
 }
@@ -966,22 +1144,32 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
             v.call("loc", "location", "current", "[]") { move r => .Located(r.ok, r.body.clone()) }
         }
     }
-    if s.stage == "fetching" {
+    if (s.stage == "fetching" || s.stage == "ready") && good_coords(s.lat, s.lon) {
+        // Core forecasts stay registered after a quick first display while the
+        // slow second core source is still on its way. Fetch order: wx, met,
+        // air, wttr, Bright Sky (Germany only), NWS alerts (US only).
         if !s.om_done {
             v.fetch("wx", native.Request { url: forecast_url(s.lat, s.lon) }) { move r => .Loaded(r.ok, r.body.clone()) }
         }
         if !s.met_done {
             v.fetch("met", native.Request { url: met_url(s.lat, s.lon), headers: [("User-Agent", UA)] }) { move r => .Met(r.ok, r.body.clone()) }
         }
-        v.after("wait", 12000.0, .WaitDone)
-    }
-    if (s.stage == "fetching" || s.stage == "ready") && good_coords(s.lat, s.lon) {
         if s.aqi < 0 && !s.air_tried {
             v.fetch("air", native.Request { url: "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${s.lat}&longitude=${s.lon}&current=us_aqi,pm2_5,pm10,european_aqi&timezone=auto" }) { move r => .Air(r.ok, r.body.clone()) }
+        }
+        if !s.wr_done {
+            v.fetch("wr", native.Request { url: wttr_url(s.lat, s.lon), headers: [("User-Agent", UA)] }) { move r => .Wttr(r.ok, r.body.clone()) }
+        }
+        if !s.bs_done && wx.brightsky.in_area(s.lat, s.lon) {
+            v.fetch("bs", native.Request { url: bs_url(s.lat, s.lon), headers: [("User-Agent", UA)] }) { move r => .Bright(r.ok, r.body.clone()) }
         }
         if !s.nws_tried && wx.nws.in_nws_area(s.lat, s.lon) {
             v.fetch("nws", native.Request { url: nws_url(s.lat, s.lon), headers: [("User-Agent", UA), ("Accept", "application/geo+json")] }) { move r => .Official(r.ok, r.body.clone()) }
         }
+    }
+    if s.stage == "fetching" {
+        v.after("quick", 2500.0, .QuickDone)
+        v.after("wait", 7000.0, .WaitDone)
     }
     if s.stage == "ready" {
         v.every("poll", 600000.0, .Refresh)
@@ -1025,6 +1213,10 @@ const AIR_SAMPLE: str = r#"{"current":{"time":"2026-12-30T12:00","us_aqi":42,"pm
 
 const NWS_SAMPLE: str = r#"{"features":[{"properties":{"id":"urn:oid:test-1","event":"Winter Storm Warning","severity":"Severe","urgency":"Expected","certainty":"Likely","headline":"Heavy snow expected","description":"Snow expected.","instruction":"Avoid travel.","onset":"2026-12-30T18:00:00-05:00","expires":"2026-12-31T06:00:00-05:00","areaDesc":"New York","senderName":"NWS New York"}}]}"#
 
+const WTT_SAMPLE: str = r#"{"current_condition":[{"temp_C":"18","FeelsLikeC":"18","humidity":"70","weatherCode":"113","cloudcover":"0","pressure":"1015","visibility":"10","windspeedKmph":"5","winddirDegree":"90","precipMM":"0.0","isday":"1","localObsDateTime":"2026-12-30 12:00 PM","uvIndex":"2"}],"weather":[{"date":"2026-12-30","maxtempC":"20","mintempC":"10","uvIndex":"3","astronomy":[{"sunrise":"08:45 AM","sunset":"04:35 PM"}],"hourly":[{"time":"1200","tempC":"18","FeelsLikeC":"18","humidity":"70","chanceofrain":"0","precipMM":"0.0","weatherCode":"113","cloudcover":"0","visibility":"10","windspeedKmph":"5","WindGustKmph":"10","winddirDegree":"90","pressure":"1015","uvIndex":"2"},{"time":"1300","tempC":"19","FeelsLikeC":"19","humidity":"68","chanceofrain":"0","precipMM":"0.0","weatherCode":"113","cloudcover":"0","visibility":"10","windspeedKmph":"6","WindGustKmph":"12","winddirDegree":"90","pressure":"1015","uvIndex":"2"}]}]}"#
+
+const BS_SAMPLE: str = r#"{"weather":{"timestamp":"2026-12-30T12:00:00+00:00","temperature":18.0,"condition":"dry","icon":"clear-day","cloud_cover":0,"relative_humidity":50,"pressure_msl":1000,"visibility":50000,"wind_direction_10":180,"wind_speed_10":10,"wind_gust_speed_10":20,"precipitation_10":0.0}}"#
+
 test "welcome to live weather, all in Blood" {
     let t = native.Test.open<State, Msg>(State {}, draw, on)
     assert t.text("app/header/title") == "BloodyWeather"
@@ -1033,7 +1225,8 @@ test "welcome to live weather, all in Blood" {
     t.reply("location", 200, "")
     assert t.called("location", "current") != ""
     t.reply("location", 200, "{\"latitude\":52.37,\"longitude\":4.9,\"accuracy\":10,\"timestamp\":1}")
-    assert t.called("http", "fetch").contains("latitude=52.37")
+    // fetch order is Open-Meteo, MET Norway, air quality, wttr.in
+    assert t.called("http", "fetch").contains("wttr.in/52.3700,4.9000")
     // two independent forecasts arrive: Open-Meteo and MET Norway
     t.reply("http", 200, SAMPLE)
     t.reply("http", 200, MET_SAMPLE)
@@ -1098,7 +1291,7 @@ test "a saved place is restored from encrypted storage" {
     assert t.app.state.stage == "fetching"
     assert t.app.state.place == "Paris, France"
     assert t.app.state.alerts_on == true
-    assert t.called("http", "fetch").contains("latitude=48.85")
+    assert t.called("http", "fetch").contains("wttr.in/48.8500,2.3500")
     t.reply("http", 200, SAMPLE)
     t.reply("http", 200, MET_SAMPLE)
     t.reply("http", 200, AIR_SAMPLE)
@@ -1120,8 +1313,8 @@ test "an error screen can search a new city and keeps it after a failed retry" {
     t.tap("app/error/actions/retry")
     assert t.app.state.stage == "fetching"
     assert t.app.state.error == ""
-    assert t.called("http", "fetch").contains("latitude=52.37")
-    // both providers failing still keeps the place so the user can search or retry again
+    assert t.called("http", "fetch").contains("wttr.in/52.3700,4.9000")
+    // both core providers failing still keeps the place so the user can search or retry again
     t.reply("http", 0, "")
     t.reply("http", 0, "")
     assert t.app.state.stage == "error"
@@ -1170,10 +1363,11 @@ test "share sends a plain-text forecast summary" {
 test "a US place adds official NWS alerts and notifies once" {
     let s = State { stage: "fetching", lat: 40.7128, lon: -74.006, place: "New York", alerts_on: true, tried_restore: true }
     let t = native.Test.open<State, Msg>(s, draw, on)
-    // fetch order: Open-Meteo, MET Norway, air quality, NWS alerts
+    // fetch order: Open-Meteo, MET Norway, air quality, wttr.in, NWS alerts
     t.reply("http", 200, SAMPLE)
     t.reply("http", 200, MET_SAMPLE)
     t.reply("http", 200, AIR_SAMPLE)
+    t.reply("http", 200, WTT_SAMPLE)
     t.reply("http", 200, NWS_SAMPLE)
     assert t.app.state.stage == "ready"
     assert t.app.state.nws_tried == true
@@ -1213,4 +1407,87 @@ test "a provider timeout keeps Open-Meteo on screen" {
     assert t.app.state.temp == 7
     assert t.text("app/page/content/hero/temp") == "7°"
     assert t.text("app/page/content/hero/sources").contains("single provider")
+}
+
+test "a slow second source does not block the first forecast" {
+    let s = State { stage: "fetching", lat: 52.37, lon: 4.9, tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("http", 200, SAMPLE)
+    // at 2.5 s only Open-Meteo is back: show it, do not wait for the rest
+    t.wait(3000.0)
+    assert t.app.state.stage == "ready"
+    assert t.app.state.sources == "Open-Meteo"
+    assert t.app.state.temp == 7
+    // the late MET Norway answer upgrades the screen to the consensus
+    t.reply("http", 200, MET_SAMPLE)
+    assert t.app.state.stage == "ready"
+    assert t.app.state.sources == "Open-Meteo + MET Norway"
+    assert t.app.state.temp == 6
+    assert t.app.state.spread_c == 4.0
+}
+
+test "a failed first source does not stop the second source" {
+    let s = State { stage: "fetching", lat: 52.37, lon: 4.9, tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("http", 500, "")
+    // Open-Meteo failed, MET Norway is still on its way: no early error at 2.5 s
+    t.wait(3000.0)
+    assert t.app.state.stage == "fetching"
+    assert t.app.state.days.len() == 0
+    t.reply("http", 200, MET_SAMPLE)
+    assert t.app.state.stage == "ready"
+    assert t.app.state.sources == "MET Norway"
+    assert t.app.state.temp == 3
+}
+
+test "wttr.in arrives after the first display and blends 10 percent" {
+    let s = State { stage: "fetching", lat: 52.37, lon: 4.9, place: "Amsterdam", tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("http", 200, SAMPLE)
+    t.reply("http", 200, MET_SAMPLE)
+    assert t.app.state.sources == "Open-Meteo + MET Norway"
+    assert t.app.state.temp == 6
+    t.reply("http", 200, AIR_SAMPLE)
+    t.reply("http", 200, WTT_SAMPLE)
+    // consensus 5.8, wttr 18: 0.9 * 5.8 + 0.1 * 18 = 7.02 → 7°
+    assert t.app.state.sources == "Open-Meteo + MET Norway + wttr.in"
+    assert t.app.state.temp == 7
+    assert t.app.state.spread_c > 10.0
+    assert t.text("app/page/content/hero/sources").contains("wttr.in")
+}
+
+test "Bright Sky adds a DWD station observation in Germany" {
+    let s = State { stage: "fetching", lat: 52.52, lon: 13.41, place: "Berlin", tried_restore: true }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    // the Bright Sky request carries 4-decimal coordinates
+    assert t.called("http", "fetch").contains("api.brightsky.dev/current_weather?lat=52.5200&lon=13.4100")
+    t.reply("http", 200, SAMPLE)
+    t.reply("http", 200, MET_SAMPLE)
+    t.reply("http", 200, AIR_SAMPLE)
+    t.reply("http", 0, "")
+    t.reply("http", 200, BS_SAMPLE)
+    // consensus 5.8, Bright Sky 18 at 15%: 0.85 * 5.8 + 0.15 * 18 = 7.63 → 8°
+    assert t.app.state.sources == "Open-Meteo + MET Norway + Bright Sky (DWD)"
+    assert t.app.state.temp == 8
+    assert t.app.state.spread_c > 10.0
+    assert t.text("app/page/content/hero/sources").contains("Bright Sky (DWD)")
+}
+
+test "the cached forecast shows at once while it refreshes" {
+    let t = native.Test.open<State, Msg>(State {}, draw, on)
+    let cached = "{\"label\":\"Paris, France\",\"lat\":48.856,\"lon\":2.352,\"alerts\":true,\"temp\":14,\"feels\":13,\"code\":2,\"is_day\":true,\"wind\":8,\"humidity\":60,\"precip\":0.0,\"updated\":\"11:30\",\"today\":\"2026-12-30\",\"sources\":\"Open-Meteo + MET Norway\",\"spread_c\":0.5,\"hours\":[{\"t\":\"12:00\",\"temp\":15,\"code\":2,\"pp\":10,\"rain\":false}],\"days\":[{\"d\":\"2026-12-30\",\"code\":2,\"hi\":16,\"lo\":9,\"pp\":20,\"sr\":\"08:45\",\"ss\":\"16:35\",\"uv\":2}]}"
+    t.reply("secure", 200, cached)
+    assert t.app.state.stage == "fetching"
+    assert t.app.state.days.len() == 1
+    assert t.app.state.temp == 14
+    assert t.text("app/page/content/hero/temp") == "14°"
+    assert t.text("app/page/content/hero/refreshing/rt").contains("Updating forecast")
+    // the network reply replaces the cached values and saves the new cache
+    t.reply("http", 200, SAMPLE)
+    t.reply("http", 200, MET_SAMPLE)
+    assert t.app.state.stage == "ready"
+    assert t.app.state.temp == 6
+    assert t.app.state.sources == "Open-Meteo + MET Norway"
+    assert t.called("secure", "set").contains("Paris, France")
+    assert t.called("secure", "set").contains("Open-Meteo + MET Norway")
 }
